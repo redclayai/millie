@@ -95,6 +95,14 @@ final class BrowserStore: ObservableObject {
     /// Ephemeral tab shown in the Peek overlay (Little Arc-style transient
     /// preview). Not a member of any context until promoted.
     @Published var peekTab: BrowserTab?
+    /// The Peek tab whose view is ACTUALLY mounted on screen (set by
+    /// PeekWebHost). A redirect/window.open flow (e.g. OAuth) can churn several
+    /// transient peek tabs, leaving `peekTab` pointing at a fresh, never-displayed
+    /// tab while the card still shows an earlier one — promoting `peekTab` then
+    /// hit an empty tab ("Page is still loading / won't maximize"). Promote uses
+    /// this instead so it always acts on the page the user is looking at. Weak +
+    /// non-published: it mirrors view state and must not drive SwiftUI updates.
+    weak var shownPeekTab: BrowserTab?
     /// Ephemeral tab backing the sidebar hover **preview** popover (Arc
     /// "Previews"). A live glance of a pinned site; torn down on hover-out.
     @Published var previewTab: BrowserTab?

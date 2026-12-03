@@ -1853,6 +1853,10 @@ Browser* ActiveBrowser() {
   BOOL _ignoresGlobalWebContentSuppression;
   BOOL _closeInitiatedLocally;  // -closeBrowser set this; engineWebContentsGone reads+clears it.
   int _browserIdentifier;
+  NSInteger _maybeCreateTabCalls;  // diag: how often maybeCreateTab ran
+  const char* _maybeCreateTabBail;  // diag: why the last maybeCreateTab returned early
+  BOOL _createRetryScheduled;  // a maybeCreateTab retry is already queued
+  NSInteger _createRetryAttempts;  // bounded-retry counter (see scheduleCreateRetry)
 }
 
 @synthesize navDelegate = _navDelegate;
@@ -1891,11 +1895,41 @@ Browser* ActiveBrowser() {
 
 // Creates (or adopts) the engine tab once the view lives in a window — the
 // same lazy contract as the CEF-backed implementation.
-- (void)maybeCreateTab {
-  if (_webContents || !self.window || NSIsEmptyRect(self.bounds) ||
-      !g_mori_browser) {
+// A realized tab whose view lands in a window with real bounds must end up with
+// a WebContents — otherwise it's a dead card (the "wc=0 forever" Peek: an
+// about:blank window.open/OAuth popup whose orphan was never adopted). The
+// AppKit triggers (viewDidMoveToWindow / layout) usually re-drive creation, but
+// their timing shifts across macOS releases and can miss, stranding the tab.
+// So whenever maybeCreateTab bails on a *transient* precondition, we also queue
+// a bounded self-retry: it re-runs creation until the view is ready (and the
+// orphan still adoptable — well within kOrphanAdoptTTL = 12s) or the cap is hit.
+- (void)scheduleCreateRetry {
+  if (_webContents || _createRetryScheduled) {
     return;
   }
+  if (_createRetryAttempts >= 60) {  // ~4.5s at 75ms; view is genuinely not mounting
+    return;
+  }
+  _createRetryScheduled = YES;
+  __weak MoriBrowserView* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.075 * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+    MoriBrowserView* strongSelf = weakSelf;
+    if (!strongSelf) {
+      return;
+    }
+    strongSelf->_createRetryScheduled = NO;
+    strongSelf->_createRetryAttempts++;
+    [strongSelf maybeCreateTab];
+  });
+}
+
+- (void)maybeCreateTab {
+  _maybeCreateTabCalls++;
+  if (_webContents) { _maybeCreateTabBail = "have-wc"; return; }
+  if (!self.window) { _maybeCreateTabBail = "no-window"; [self scheduleCreateRetry]; return; }
+  if (NSIsEmptyRect(self.bounds)) { _maybeCreateTabBail = "empty-bounds"; [self scheduleCreateRetry]; return; }
+  if (!g_mori_browser) { _maybeCreateTabBail = "no-gmb"; [self scheduleCreateRetry]; return; }
 
   GURL url(base::SysNSStringToUTF8(_pendingURL));
   if (!url.is_valid()) {
@@ -1907,8 +1941,11 @@ Browser* ActiveBrowser() {
   // Space's extension set is what its manage page shows (Arc per-profile model).
   Browser* targetBrowser = MoriBrowserForProfileKey(_profileKey);
   if (!targetBrowser) {
+    _maybeCreateTabBail = "no-target-browser";
+    [self scheduleCreateRetry];
     return;
   }
+  _maybeCreateTabBail = "reached-create";
 
   // Adopt an engine-created orphan (popup / window.open / chrome.tabs.create)
   // waiting at this URL *whose profile matches this tab's profile*. Matching by
@@ -2704,7 +2741,16 @@ Browser* ActiveBrowser() {
 
 - (NSString*)peekURLDiagnostics {
   if (!_webContents) {
-    return @"wc=0";
+    return base::SysUTF8ToNSString(base::StringPrintf(
+        "id=%d wc=0 calls=%ld bail=%s win=%d emptyBounds=%d gmb=%d profile=[%s] "
+        "pending=[%s]",
+        _browserIdentifier,
+        (long)_maybeCreateTabCalls,
+        _maybeCreateTabBail ? _maybeCreateTabBail : "none",
+        self.window ? 1 : 0, NSIsEmptyRect(self.bounds) ? 1 : 0,
+        g_mori_browser ? 1 : 0,
+        base::SysNSStringToUTF8(_profileKey ?: @"").c_str(),
+        base::SysNSStringToUTF8(_pendingURL ?: @"").c_str()));
   }
   content::NavigationController& controller = _webContents->GetController();
   content::NavigationEntry* pending = controller.GetPendingEntry();
@@ -2717,6 +2763,57 @@ Browser* ActiveBrowser() {
       _webContents->GetLastCommittedURL().possibly_invalid_spec().c_str(),
       pending ? pending->GetURL().possibly_invalid_spec().c_str() : "",
       lastEntry ? lastEntry->GetURL().possibly_invalid_spec().c_str() : ""));
+}
+
+- (BOOL)readoptPeekOrphanForURL:(NSString*)urlStr {
+  // Only re-point a view that's already live (an open Peek). Reuses the same
+  // orphan-claim rule as maybeCreateTab, but swaps the WebContents in place via
+  // engineReplaceWebContents instead of minting a new tab — so a redirect /
+  // window.open chain (e.g. an OAuth sign-in) stays in one Peek tab. The old
+  // WebContents is dropped from ViewMap by engineReplaceWebContents and reaped
+  // by the redundant-orphan cleanup, matching the previous churn's teardown.
+  if (!_webContents || !g_mori_browser) {
+    return NO;
+  }
+  Browser* targetBrowser = MoriBrowserForProfileKey(_profileKey);
+  if (!targetBrowser) {
+    return NO;
+  }
+  Profile* wantProfile = targetBrowser->GetProfile();
+  GURL url(base::SysNSStringToUTF8(urlStr));
+  if (!url.is_valid()) {
+    url = GURL("about:blank");
+  }
+  const base::TimeTicks now = base::TimeTicks::Now();
+  for (auto it = OrphanMap().begin(); it != OrphanMap().end();) {
+    if (now - it->second.stashed_at > kOrphanAdoptTTL) {
+      it = OrphanMap().erase(it);
+    } else {
+      ++it;
+    }
+  }
+  content::WebContents* adopted = nullptr;
+  auto claimMatching = [&](const std::string& key) {
+    auto range = OrphanMap().equal_range(key);
+    for (auto it = range.first; it != range.second; ++it) {
+      if (it->second.contents &&
+          it->second.contents->GetBrowserContext() == wantProfile) {
+        adopted = it->second.contents;
+        OrphanMap().erase(it);
+        return true;
+      }
+    }
+    return false;
+  };
+  if (claimMatching(url.spec()) ||
+      (url.spec() != "about:blank" && claimMatching("about:blank"))) {
+    if (!adopted || adopted == _webContents) {
+      return NO;  // nothing new to swap in
+    }
+    [self engineReplaceWebContents:adopted];
+    return YES;
+  }
+  return NO;
 }
 
 - (void)focusBrowser {

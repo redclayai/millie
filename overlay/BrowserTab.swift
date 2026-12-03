@@ -202,6 +202,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     var hasRealized: Bool { isRealized }
 
+    /// Diagnostic: whether a live native view exists WITHOUT creating one (reading
+    /// `browserView` lazily mints a fresh empty instance, which would mask the
+    /// "the displayed view isn't the one promote inspects" bug).
+    var hasLiveBrowserView: Bool { _browserView != nil }
+
     /// Record that the user just viewed / interacted with this tab.
     func markAccessed() {
         lastAccessedAt = Date()

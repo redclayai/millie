@@ -80,6 +80,13 @@ typedef void (^MoriJavaScriptResultHandler)(id _Nullable result,
 /// whether a WebContents is attached, its visible / committed / pending URLs and
 /// navigation-entry count. Used only by the Peek promote tracer.
 - (NSString *)peekURLDiagnostics;
+/// Peek churn collapse: if an engine orphan (window.open / target=_blank) is
+/// waiting at `url` for this view's profile, adopt it IN PLACE of the current
+/// WebContents (reusing this one live Peek view) and return YES. Lets a
+/// redirect/popup flow reuse a single Peek tab instead of stacking a new one per
+/// window.open. Returns NO when there's no matching orphan (caller falls back to
+/// its normal new-tab path).
+- (BOOL)readoptPeekOrphanForURL:(NSString *)url;
 @property(nonatomic, copy, readonly) NSString *currentTitle;
 @property(nonatomic, readonly) BOOL isLoading;
 @property(nonatomic, readonly) BOOL canGoBack;

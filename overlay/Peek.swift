@@ -28,6 +28,17 @@ extension BrowserStore {
         // the real navigation stranded on the un-adopted orphan and showed a
         // blank about:blank tab titled "Peek" — which then promoted blank.
         let resolvedProfile = profileKey ?? selectedTab?.profileKey ?? activeProfileKey
+        // Collapse the churn: a redirect / window.open from within an already-open
+        // Peek (an OAuth sign-in chain fires one per popup) should reuse the SAME
+        // Peek tab, not stack a fresh transient tab each time. If the live Peek can
+        // adopt the new engine orphan in place, keep that one tab.
+        if let current = peekTab, current.hasRealized, current.hasLiveBrowserView,
+           current.browserView.readoptPeekOrphan(forURL: target) {
+            current.markAccessed()
+            shownPeekTab = current
+            MoriPrivacy.warmupSpareRenderer()
+            return
+        }
         let tab = BrowserTab(url: target, title: "Peek", profileKey: resolvedProfile)
         // New-tab links opened FROM a peek stay in the peek (Little Arc style):
         // the overlay just shows the next page instead of spawning real tabs.
@@ -99,6 +110,13 @@ extension BrowserStore {
     }
 
     func closePeek() {
+        // Close the displayed tab too — a churny redirect/window.open flow can
+        // leave shownPeekTab (what's on screen) different from peekTab.
+        let shown = shownPeekTab
+        shownPeekTab = nil
+        if let shown, shown !== peekTab {
+            DispatchQueue.main.async { shown.close() }
+        }
         guard let tab = peekTab else { return }
         withAnimation(Motion.snappy) { peekTab = nil }
         // Defer the WebContents teardown to the next runloop tick. ESC can
@@ -119,7 +137,7 @@ extension BrowserStore {
     /// (it's the same path every other tab uses); the only cost is the promoted
     /// page reloads, which is an acceptable trade for it actually showing.
     func promotePeek() {
-        guard let tab = peekTab else { return }
+        guard let tab = shownPeekTab ?? peekTab else { return }
         promoteWhenReady(tab) { [weak self] url in
             guard let self else { return }
             self.closePeek()
@@ -130,7 +148,7 @@ extension BrowserStore {
     /// Promote the peeked page and open it in a split beside the tab that was
     /// active when the Peek was raised.
     func promotePeekToSplit() {
-        guard let tab = peekTab else { return }
+        guard let tab = shownPeekTab ?? peekTab else { return }
         let previous = selectedTabID
         promoteWhenReady(tab) { [weak self] url in
             guard let self else { return }
@@ -153,7 +171,10 @@ extension BrowserStore {
     /// diagnostic (this is the intermittent "loaded page, no URL" case) and warn.
     private func promoteWhenReady(_ tab: BrowserTab, attempt: Int = 0,
                                   _ open: @escaping (String) -> Void) {
-        guard peekTab === tab else { return }   // peek closed/replaced while waiting
+        // Abort if the peek we're promoting was closed/replaced while waiting.
+        // Accept either the displayed tab (shownPeekTab) or peekTab, since a
+        // churny redirect flow can leave those pointing at different tabs.
+        guard tab === shownPeekTab || tab === peekTab else { return }
         // A press that lands while an earlier press is still retrying joins
         // that chain instead of starting a second one (see isPromotingPeek).
         if attempt == 0 {
@@ -293,7 +314,7 @@ private struct PeekCard: View {
             VStack(alignment: .trailing, spacing: 8) {
                 controls
                     .frame(width: width, alignment: .trailing)
-                PeekWebHost(tab: tab, cornerRadius: Radius.window)
+                PeekWebHost(tab: tab, store: store, cornerRadius: Radius.window)
                     .frame(width: width, height: height)
                     .background(
                         RoundedRectangle(cornerRadius: Radius.window, style: .continuous)
@@ -395,6 +416,9 @@ private final class PeekHostView: NSView {
 
 struct PeekWebHost: NSViewRepresentable {
     @ObservedObject var tab: BrowserTab
+    // Set only by the Peek overlay (not the sidebar preview), so promote can act
+    // on the tab actually on screen. nil = don't record (preview use).
+    var store: BrowserStore? = nil
     var cornerRadius: CGFloat = 0
 
     func makeNSView(context: Context) -> NSView {
@@ -414,6 +438,12 @@ struct PeekWebHost: NSViewRepresentable {
             view.frame = nsView.bounds
             view.autoresizingMask = [.width, .height]
             nsView.addSubview(view)
+        }
+        // This is the peek tab the user is actually looking at — the one promote
+        // must act on (store.peekTab can have been churned to a never-displayed
+        // tab by a redirect/window.open flow). Record it once it's in a window.
+        if nsView.window != nil {
+            store?.shownPeekTab = tab
         }
         view.isHidden = false
         view.setWebWindowVisible(true)
