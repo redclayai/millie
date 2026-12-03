@@ -448,15 +448,17 @@ struct PeekWebHost: NSViewRepresentable {
         view.isHidden = false
         view.setWebWindowVisible(true)
         view.setPageHidden(false)
-        if justMounted {
+        if justMounted, let chromiumView = view as? MoriBrowserView {
             // Force the first frame. focusBrowser can't be relied on here: when
             // the peek is opened from another app (Mail, etc.) Millie isn't key,
             // so focusBrowser's key-steal guard skips the paint nudge and the CEF
             // view stays black until re-clicked. kickCompositor repaints without
             // needing focus. Two ticks cover the engine-attach race.
-            DispatchQueue.main.async { [weak view] in view?.kickCompositor() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak view] in
-                view?.kickCompositor()
+            // WebKit (DRM) peek tabs repaint themselves, so this Chromium-only
+            // nudge is simply skipped for them.
+            DispatchQueue.main.async { [weak chromiumView] in chromiumView?.kickCompositor() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak chromiumView] in
+                chromiumView?.kickCompositor()
             }
         }
     }

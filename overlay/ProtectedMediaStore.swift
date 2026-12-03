@@ -69,7 +69,7 @@ final class ProtectedMediaStore: ObservableObject {
 
     /// Must match `AdBlockStore.normalize` so the UI and the routing decision
     /// agree on what a "host" is.
-    static func normalize(_ host: String) -> String? {
+    nonisolated static func normalize(_ host: String) -> String? {
         var h = host.lowercased()
         if h.hasSuffix(".") { h.removeLast() }
         if h.hasPrefix("www.") { h.removeFirst(4) }
