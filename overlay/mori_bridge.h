@@ -137,6 +137,24 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)toggleSidePanelForId:(NSString*)extensionId NS_SWIFT_NAME(toggleSidePanel(id:));
 + (void)closeSidePanel;
 
+/// Key + paint the side panel's WebContents (WasShown + Focus). The side panel
+/// view is hosted in a borderless child window that can't become key until a
+/// user click, so it would report itself occluded and stay blank; the window
+/// controller keys the window once on open and calls this to force the first
+/// frame (and focus, since opening a side panel is a deliberate user action).
++ (void)focusSidePanel;
+
+/// Repaint the side panel's WebContents (WasShown only, no focus steal). Used
+/// when the panel is re-shown after a full-window overlay closed, and after a
+/// live window resize, mirroring the web-panel compositor kick.
++ (void)repaintSidePanel;
+
+/// Re-resolve which side panel path/options apply to the *active* tab and swap,
+/// open, or close the single side-panel host to match. Called on tab switch:
+/// chrome.sidePanel.setOptions can be per-tab, so a global panel persists
+/// across tabs (same resolved URL) while a contextual one is swapped or closed.
++ (void)reresolveSidePanelForActiveTab NS_SWIFT_NAME(reresolveSidePanelForActiveTab());
+
 /// Close the action popup if one is showing.
 + (void)closePopup;
 

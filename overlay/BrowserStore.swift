@@ -1016,7 +1016,18 @@ final class BrowserStore: ObservableObject {
         if recordAccess { selectedTab?.markAccessed() }
         selectedTab?.setChromePinned(isPinned(id))
         selectedTab?.focus()
-        if previous != id { scheduleSessionSave() }
+        if previous != id {
+            scheduleSessionSave()
+            // chrome.sidePanel options can be per-tab: re-resolve which panel
+            // path applies to the now-active tab and swap/close the host to
+            // match. Deferred one runloop so the engine's active WebContents
+            // has settled on the new tab first. No-op when nothing is open.
+            if ExtensionStore.shared.sidePanelExtensionID != nil {
+                DispatchQueue.main.async {
+                    MoriChromeExtensions.reresolveSidePanelForActiveTab()
+                }
+            }
+        }
     }
 
     // MARK: New-tab launcher (command palette)

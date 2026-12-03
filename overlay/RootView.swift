@@ -59,7 +59,7 @@ struct RootView: View {
             }
 
             if extensionStore.sidePanelExtensionID != nil, !store.isFullscreen {
-                ExtensionSidePanel()
+                ExtensionSidePanel(store: store)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
 
@@ -479,6 +479,7 @@ private struct GrainOverlay: View {
 /// Chrome's real extension side panel (an ExtensionViewHost owned by the
 /// native bridge), framed by Millie's side panel chrome.
 private struct ExtensionSidePanel: View {
+    @ObservedObject var store: BrowserStore
     @ObservedObject private var extensions = ExtensionStore.shared
     @Environment(\.palette) private var p
 
@@ -502,7 +503,8 @@ private struct ExtensionSidePanel: View {
 
             Hairline().opacity(0.6)
 
-            ExtensionSidePanelHost(extensionID: extensions.sidePanelExtensionID ?? "")
+            ExtensionSidePanelHost(store: store,
+                                   extensionID: extensions.sidePanelExtensionID ?? "")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 360)
@@ -516,32 +518,170 @@ private struct ExtensionSidePanel: View {
     }
 }
 
-/// Embeds the side panel host's native (WebContents) view. The bridge owns the
-/// host's lifetime; this container only attaches/detaches the view.
+/// Owns the extension side panel's child window. Mirrors PanelWindowController
+/// (see Sidebar.swift): the side panel's live CEF WebContents view must NOT be
+/// hosted as a bare subview of the main window. A web/panel view hosted as a
+/// main-window subview steals the main tab's first responder — the caret-steal
+/// the Web Panels change moved to a child window to fix (2.63). Hosting the
+/// side panel in its own borderless child window gives it a separate first
+/// responder, so ⌘C/⌘X/⌘V/⌘A routing stays deterministic and a scripted panel
+/// can't grab the main tab's keyboard.
+///
+/// Unlike PanelWindowController, the hosted view here is the extension host's
+/// generic WebContents NSView (not a MoriBrowserView), so first paint and
+/// repaint are driven through the bridge (focusSidePanel / repaintSidePanel)
+/// rather than MoriBrowserView.focusBrowser()/kickCompositor().
+final class ExtensionSidePanelWindowController {
+    let window = PanelChildWindow(contentRect: .zero,
+                                  styleMask: [.borderless],
+                                  backing: .buffered, defer: true)
+    private weak var placeholder: NSView?
+    private weak var hosted: NSView?
+    private var observers: [Any] = []
+    private var didFirstPaint = false
+    private var repaintKick: DispatchWorkItem?
+
+    init() {
+        window.isOpaque = true
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.isReleasedWhenClosed = false
+        let content = NSView()
+        content.wantsLayer = true
+        window.contentView = content
+    }
+
+    func attach(view: NSView, over placeholder: NSView, visible: Bool) {
+        self.placeholder = placeholder
+        if hosted !== view {
+            hosted?.removeFromSuperview()
+            view.frame = window.contentView?.bounds ?? .zero
+            view.autoresizingMask = [.width, .height]
+            window.contentView?.addSubview(view)
+            hosted = view
+            didFirstPaint = false  // New host contents (e.g. per-tab swap) → paint again.
+        }
+        guard let parent = placeholder.window else { return }
+        if window.parent !== parent {
+            window.parent?.removeChildWindow(window)
+            parent.addChildWindow(window, ordered: .above)
+        }
+        installObservers(on: placeholder, parent: parent)
+        reposition()
+        setVisible(visible)
+    }
+
+    func setVisible(_ visible: Bool) {
+        if visible {
+            if !window.isVisible { window.orderFront(nil) }
+            reposition()
+            if !didFirstPaint {
+                scheduleFirstPaint()
+            } else {
+                // Re-shown after a full-window overlay (Peek/settings/launcher)
+                // closed. The surface already exists, so a no-focus repaint kick
+                // is enough — don't steal focus back to the panel here.
+                MoriChromeExtensions.repaintSidePanel()
+            }
+        } else if window.isVisible {
+            window.orderOut(nil)
+        }
+    }
+
+    /// Force the panel's first frame. A borderless child window that can't
+    /// become key reports itself occluded, so Chromium never composites it — the
+    /// panel stays blank until it's keyed once. The user just opened the panel,
+    /// so keying + focusing it is the right behaviour (and matches Chrome's own
+    /// side-panel-opens-focused behaviour). Retried until the native view exists.
+    private func scheduleFirstPaint(_ attempt: Int = 0) {
+        guard !didFirstPaint, attempt < 8 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.05 : 0.15)) { [weak self] in
+            guard let self, !self.didFirstPaint else { return }
+            guard self.hosted != nil, MoriChromeExtensions.sidePanelView() != nil else {
+                self.scheduleFirstPaint(attempt + 1)
+                return
+            }
+            self.window.mayBecomeKey = true
+            self.window.makeKeyAndOrderFront(nil)
+            MoriChromeExtensions.focusSidePanel()
+            self.didFirstPaint = true
+        }
+    }
+
+    private func reposition() {
+        guard let placeholder, let parent = placeholder.window,
+              placeholder.superview != nil else { return }
+        let inWindow = placeholder.convert(placeholder.bounds, to: nil)
+        window.setFrame(parent.convertToScreen(inWindow), display: true)
+        scheduleRepaintKick()
+    }
+
+    /// After a window resize the CEF compositor sometimes fails to produce a
+    /// frame at the panel's new size and renders blank; force a repaint once the
+    /// size settles. Debounced so a live drag-resize kicks only after it stops.
+    private func scheduleRepaintKick() {
+        repaintKick?.cancel()
+        let work = DispatchWorkItem { MoriChromeExtensions.repaintSidePanel() }
+        repaintKick = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: work)
+    }
+
+    private func installObservers(on placeholder: NSView, parent: NSWindow) {
+        guard observers.isEmpty else { return }
+        placeholder.postsFrameChangedNotifications = true
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(
+            forName: NSView.frameDidChangeNotification, object: placeholder,
+            queue: .main) { [weak self] _ in self?.reposition() })
+        for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
+            observers.append(nc.addObserver(forName: name, object: parent,
+                                            queue: .main) { [weak self] _ in self?.reposition() })
+        }
+    }
+
+    func teardown() {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers.removeAll()
+        repaintKick?.cancel()
+        hosted?.removeFromSuperview()
+        hosted = nil
+        window.parent?.removeChildWindow(window)
+        window.orderOut(nil)
+    }
+}
+
+/// Hosts the side panel's live CEF WebContents view inside its own child window
+/// (see ExtensionSidePanelWindowController). `makeNSView` returns a lightweight
+/// placeholder that only marks where the panel sits in the layout; the real web
+/// view lives in the child window, which mirrors the placeholder's on-screen
+/// frame. The bridge owns the host's lifetime; this only attaches/detaches it.
 private struct ExtensionSidePanelHost: NSViewRepresentable {
+    @ObservedObject var store: BrowserStore
     let extensionID: String
 
-    func makeNSView(context: Context) -> NSView {
-        let container = NSView()
-        attach(to: container)
-        return container
+    func makeCoordinator() -> ExtensionSidePanelWindowController {
+        ExtensionSidePanelWindowController()
     }
 
-    func updateNSView(_ container: NSView, context: Context) {
-        attach(to: container)
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        let coordinator = context.coordinator
+        // Hide the floating child window under any full-window overlay, exactly
+        // as the web-panel dock does (otherwise it covers launcher/Peek/etc.).
+        let visible = !store.panelOverlayObscured
+        DispatchQueue.main.async {
+            // May be nil until the renderer is created; OnLoaded re-posts
+            // kSidePanelChanged, which re-runs this to attach once it exists.
+            // Don't show an empty child window before then.
+            guard let panelView = MoriChromeExtensions.sidePanelView() else { return }
+            coordinator.attach(view: panelView, over: nsView, visible: visible)
+        }
     }
 
-    private func attach(to container: NSView) {
-        guard let panelView = MoriChromeExtensions.sidePanelView() else {
-            container.subviews.forEach { $0.removeFromSuperview() }
-            return
-        }
-        if panelView.superview !== container {
-            container.subviews.forEach { $0.removeFromSuperview() }
-            panelView.frame = container.bounds
-            panelView.autoresizingMask = [.width, .height]
-            container.addSubview(panelView)
-        }
+    static func dismantleNSView(_ nsView: NSView,
+                                coordinator: ExtensionSidePanelWindowController) {
+        coordinator.teardown()
     }
 }
 
