@@ -309,7 +309,7 @@ final class MoriRoot: NSObject {
     static func focusTab(browserIdentifier: Int32) {
         guard let store = shared?.store else { return }
         guard let tab = store.tabs.first(where: {
-            $0.hasRealized && $0.browserView.browserIdentifier == browserIdentifier
+            $0.hasRealized && $0.engineView.browserIdentifier == browserIdentifier
         }) else { return }
         store.selectTab(tab.id)
         NSApp.activate(ignoringOtherApps: true)

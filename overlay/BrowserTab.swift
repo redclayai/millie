@@ -101,21 +101,23 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// out and toasted, stacking duplicate "still loading" pills.
     var isPromotingPeek: Bool = false
 
-    /// The native CEF-backed view. Created lazily on first `realize()` and
-    /// recreated transparently after `sleep()` discards it to reclaim memory.
-    /// Only ever touched for realized tabs, so reading it never forces an
-    /// unwanted CEF browser into existence behind the caller's back.
-    var browserView: MoriBrowserView {
-        if let existing = _browserView { return existing }
+    /// The native CEF-backed view, exposed to callers as `BrowserEngineView` so
+    /// the tab layer stays engine-agnostic (Chromium is the only engine today).
+    /// Created lazily on first `realize()` and recreated transparently after
+    /// `sleep()` discards it to reclaim memory. Only ever touched for realized
+    /// tabs, so reading it never forces an unwanted CEF browser into existence
+    /// behind the caller's back.
+    var engineView: BrowserEngineView {
+        if let existing = _engineView { return existing }
         let view = MoriBrowserView(url: urlString)
         // Must be set before the view enters a window: the engine tab (and thus
         // its profile/cookie jar) is created lazily in viewDidMoveToWindow.
         view.profileKey = profileKey
         view.navDelegate = self
-        _browserView = view
+        _engineView = view
         return view
     }
-    private var _browserView: MoriBrowserView?
+    private var _engineView: BrowserEngineView?
 
     /// Engine profile key isolating this tab's cookies/cache/storage (see
     /// MoriBrowserView.profileKey). Set from the owning Space's Profile at
@@ -131,7 +133,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published private(set) var isAsleep: Bool = false
 
     /// True while the tab has been torn off into its own chrome-less window. Its
-    /// `browserView` is reparented into that window, so the main window's
+    /// `engineView` is reparented into that window, so the main window's
     /// WebContainerView must not also mount it.
     @Published var isDetached: Bool = false
 
@@ -155,7 +157,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     func toggleMute() {
         guard isRealized else { return }
         let muted = !isMuted
-        browserView.setAudioMuted(muted)
+        engineView.setAudioMuted(muted)
         isMuted = muted
     }
 
@@ -194,18 +196,23 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         isRealized = true
         if isAsleep {
             isAsleep = false
-            _browserView?.wakeBrowser()
+            _engineView?.wakeBrowser()
         }
-        browserView.setTabPinned(desiredChromePinnedState)
-        return browserView
+        // Chromium is the only engine in this phase, so the live engine view is
+        // always a MoriBrowserView. realize() returns the concrete type because
+        // BrowserTab's own internals (JavaScript eval, zoom factor, image
+        // copy/save/inspect) drive Chromium-specific methods not on the protocol.
+        let view = engineView as! MoriBrowserView
+        view.setTabPinned(desiredChromePinnedState)
+        return view
     }
 
     var hasRealized: Bool { isRealized }
 
     /// Diagnostic: whether a live native view exists WITHOUT creating one (reading
-    /// `browserView` lazily mints a fresh empty instance, which would mask the
+    /// `engineView` lazily mints a fresh empty instance, which would mask the
     /// "the displayed view isn't the one promote inspects" bug).
-    var hasLiveBrowserView: Bool { _browserView != nil }
+    var hasLiveBrowserView: Bool { _engineView != nil }
 
     /// Record that the user just viewed / interacted with this tab.
     func markAccessed() {
@@ -217,7 +224,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// No-op for an unrealized or already-sleeping tab.
     @discardableResult
     func sleep() -> Bool {
-        guard isRealized, !isAsleep, let view = _browserView,
+        guard isRealized, !isAsleep, let view = _engineView as? MoriBrowserView,
               view.sleepBrowser() else { return false }
         // Keep the logical Chromium tab and its navigation controller. Discard
         // releases the renderer while preserving back/forward and page state.
@@ -229,13 +236,13 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     }
 
     var canSafelyAutoArchive: Bool {
-        !isRealized || isAsleep || (_browserView?.canSafelySuspend() ?? false)
+        !isRealized || isAsleep || (_engineView?.canSafelySuspend() ?? false)
     }
 
     /// A deliberate profile reassignment requires a fresh storage partition.
     func resetBrowserForProfileChange() {
-        _browserView?.closeBrowser()
-        _browserView = nil
+        _engineView?.closeBrowser()
+        _engineView = nil
         isRealized = false
         isAsleep = true
         isLoading = false
@@ -248,7 +255,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     func setChromePinned(_ pinned: Bool) {
         desiredChromePinnedState = pinned
         if isRealized {
-            browserView.setTabPinned(pinned)
+            engineView.setTabPinned(pinned)
         }
     }
 
@@ -264,18 +271,18 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         realize().loadURL(target)
     }
 
-    func goBack() { browserView.goBack() }
-    func goForward() { browserView.goForward() }
+    func goBack() { engineView.goBack() }
+    func goForward() { engineView.goForward() }
     func reload() {
         didFail = false
-        browserView.reload()
+        engineView.reload()
     }
     func reloadIgnoringCache() {
         didFail = false
-        browserView.reloadIgnoringCache()
+        engineView.reloadIgnoringCache()
     }
-    func stop() { browserView.stopLoading() }
-    func focus() { browserView.focusBrowser() }
+    func stop() { engineView.stopLoading() }
+    func focus() { engineView.focusBrowser() }
 
     // MARK: Site Boosts (per-site CSS/JS + zaps)
 
@@ -423,9 +430,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         }
     }
 
-    func zoomIn() { zoomLevel += Self.zoomStep; browserView.zoomIn() }
-    func zoomOut() { zoomLevel -= Self.zoomStep; browserView.zoomOut() }
-    func resetZoom() { zoomLevel = 0; browserView.resetZoom() }
+    func zoomIn() { zoomLevel += Self.zoomStep; engineView.zoomIn() }
+    func zoomOut() { zoomLevel -= Self.zoomStep; engineView.zoomOut() }
+    func resetZoom() { zoomLevel = 0; engineView.resetZoom() }
     func setZoomFactor(_ factor: Double) {
         let safeFactor = min(max(factor, 0.25), 5.0)
         zoomLevel = log(safeFactor) / log(1.2)
@@ -435,24 +442,24 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     // MARK: Find-in-page / devtools / print
 
     func find(_ text: String, forward: Bool = true) {
-        browserView.findText(text, forward: forward)
+        engineView.findText(text, forward: forward)
     }
 
     func stopFind() {
-        browserView.stopFinding(true)
+        engineView.stopFinding(true)
         findOrdinal = 0
         findCount = 0
     }
 
-    func showDevTools() { browserView.showDevTools() }
-    func toggleDevTools() { browserView.toggleDevTools() }
-    func printPage() { browserView.printPage() }
+    func showDevTools() { engineView.showDevTools() }
+    func toggleDevTools() { engineView.toggleDevTools() }
+    func printPage() { engineView.printPage() }
 
     func close() {
         // Pause media first so audio stops immediately, even if the engine
         // defers WebContents teardown or a Picture-in-Picture window is active.
-        _browserView?.sendMediaCommand("pause", value: 0)
-        _browserView?.closeBrowser()
+        _engineView?.sendMediaCommand("pause", value: 0)
+        _engineView?.closeBrowser()
     }
 }
 

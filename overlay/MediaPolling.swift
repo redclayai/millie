@@ -88,7 +88,7 @@ extension BrowserStore {
     /// Pull one tab's media snapshot and rebroadcast it to `MediaController`.
     private func sampleMedia(_ tab: BrowserTab) {
         let id = tab.id
-        let browserId = Int(tab.browserView.browserIdentifier)
+        let browserId = Int(tab.engineView.browserIdentifier)
         Task { @MainActor in
             let result = try? await tab.evaluateMediaJavaScript(
                 "window.__moriMediaState ? window.__moriMediaState() : ''")

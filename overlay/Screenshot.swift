@@ -52,7 +52,7 @@ extension BrowserStore {
             ToastCenter.shared.show("Nothing to capture", icon: "camera", style: .warning)
             return
         }
-        let view = tab.browserView
+        let view = tab.engineView
         guard let window = view.window, let full = Self.captureWindowImage(window) else {
             ToastCenter.shared.show("Couldn't capture the page", icon: "xmark", style: .warning)
             return
@@ -88,7 +88,7 @@ extension BrowserStore {
 
     @MainActor
     private func runFullPageCapture(_ tab: BrowserTab) async {
-        let view = tab.browserView
+        let view = tab.engineView
         guard let window = view.window else { captureVisibleArea(); return }
         let scale = window.backingScaleFactor
 
@@ -181,7 +181,7 @@ extension BrowserStore {
                                     style: .warning)
             return
         }
-        guard let window = tab.browserView.window ?? NSApp.keyWindow,
+        guard let window = tab.engineView.window ?? NSApp.keyWindow,
               let content = window.contentView else { return }
         let picker = NSSharingServicePicker(items: [url])
         let anchor = NSRect(x: content.bounds.maxX - 44, y: content.bounds.maxY - 44,
@@ -190,7 +190,7 @@ extension BrowserStore {
     }
 
     private func captureWindow() -> NSWindow? {
-        selectedTab?.browserView.window ?? NSApp.keyWindow ?? NSApp.mainWindow
+        selectedTab?.engineView.window ?? NSApp.keyWindow ?? NSApp.mainWindow
     }
 
     /// Grab the composited image of our own window (no screen-recording

@@ -103,7 +103,7 @@ final class MediaController: ObservableObject {
 
     private func command(_ action: String, _ value: Double = 0) {
         guard state.hasMedia, let tab = resolveTab?(state.browserId) else { return }
-        tab.browserView.sendMediaCommand(action, value: value)
+        tab.engineView.sendMediaCommand(action, value: value)
     }
 
     var hasMedia: Bool { state.hasMedia }

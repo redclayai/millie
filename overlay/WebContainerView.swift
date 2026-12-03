@@ -42,7 +42,7 @@ struct WebContainerView: NSViewRepresentable {
         // Detached tabs live in their own window — never mount them here, or the
         // view would be yanked out of that window.
         let realizedTabs = store.tabs.filter { $0.hasRealized && !$0.isDetached }
-        let liveViews = realizedTabs.map { $0.browserView }
+        let liveViews = realizedTabs.map { $0.engineView }
 
         // Remove views whose tabs are gone.
         for sub in nsView.subviews where !(liveViews.contains { $0 === sub }) {
@@ -55,10 +55,10 @@ struct WebContainerView: NSViewRepresentable {
         if let splitID, let splitTab = realizedTabs.first(where: { $0.id == splitID }),
            let primary = realizedTabs.first(where: { $0.id == store.selectedTabID }),
            splitTab.id != primary.id {
-            let left = store.splitSide == .left ? splitTab.browserView
-                                                : primary.browserView
-            let right = store.splitSide == .left ? primary.browserView
-                                                 : splitTab.browserView
+            let left = store.splitSide == .left ? splitTab.engineView
+                                                : primary.engineView
+            let right = store.splitSide == .left ? primary.engineView
+                                                 : splitTab.engineView
             nsView.splitLayout = (left: left, right: right)
             // `splitRatio` is the left pane's screen fraction, so it maps to the
             // divider position directly regardless of which tab is on the left.
@@ -67,7 +67,7 @@ struct WebContainerView: NSViewRepresentable {
 
         // Add, position, and set visibility for current tabs.
         for tab in realizedTabs {
-            let view = tab.browserView
+            let view = tab.engineView
             if view.superview !== nsView {
                 view.removeFromSuperview()
                 nsView.addSubview(view)
@@ -95,15 +95,15 @@ struct WebContainerView: NSViewRepresentable {
         // Gating on a real tab switch kills that flood while keeping the full
         // focus call (so keyboard input routes correctly) on genuine switches.
         if let active = store.selectedTab, active.hasRealized {
-            active.browserView.isHidden = activeLoadFailed
-            active.browserView.setWebWindowVisible(!activeLoadFailed)
+            active.engineView.isHidden = activeLoadFailed
+            active.engineView.setWebWindowVisible(!activeLoadFailed)
             let tabChanged = nsView.lastAutoFocusedTabID != active.id
             if store.shouldAutoFocusWebContent,
                tabChanged,
                !activeLoadFailed,
                !Self.windowHasTextInputFocus(nsView.window) {
                 nsView.lastAutoFocusedTabID = active.id
-                DispatchQueue.main.async { [weak browserView = active.browserView,
+                DispatchQueue.main.async { [weak browserView = active.engineView,
                                             weak store,
                                             weak nsView] in
                     guard let browserView,
@@ -244,7 +244,7 @@ final class DetachedTabWindowController: NSObject, NSWindowDelegate {
 
         let container = NSView(frame: window.contentLayoutRect)
         container.autoresizingMask = [.width, .height]
-        let web = tab.browserView
+        let web = tab.engineView
         web.frame = container.bounds
         web.autoresizingMask = [.width, .height]
         web.removeFromSuperview()

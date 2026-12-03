@@ -33,7 +33,7 @@ extension BrowserStore {
         // Peek tab, not stack a fresh transient tab each time. If the live Peek can
         // adopt the new engine orphan in place, keep that one tab.
         if let current = peekTab, current.hasRealized, current.hasLiveBrowserView,
-           current.browserView.readoptPeekOrphan(forURL: target) {
+           current.engineView.readoptPeekOrphan(forURL: target) {
             current.markAccessed()
             shownPeekTab = current
             MoriPrivacy.warmupSpareRenderer()
@@ -203,10 +203,10 @@ extension BrowserStore {
     /// sources are empty. Remove once the root cause is fixed.
     private func tracePeekNotReady(_ tab: BrowserTab) {
         let realized = tab.hasRealized
-        let diag = realized ? (tab.browserView.peekURLDiagnostics() ?? "nil")
+        let diag = realized ? (tab.engineView.peekURLDiagnostics() ?? "nil")
                             : "<unrealized>"
-        let live = realized ? (tab.browserView.liveURL() ?? "nil") : "<unrealized>"
-        let cur  = realized ? (tab.browserView.currentURL ?? "nil") : "<unrealized>"
+        let live = realized ? (tab.engineView.liveURL() ?? "nil") : "<unrealized>"
+        let cur  = realized ? (tab.engineView.currentURL ?? "nil") : "<unrealized>"
         let line = "[\(ISO8601DateFormatter().string(from: Date()))] peek-not-ready "
                  + "realized=\(realized) urlString=[\(tab.urlString)] "
                  + "live=[\(live)] currentURL=[\(cur)] \(diag)\n"
@@ -234,7 +234,7 @@ extension BrowserStore {
         let nudge: () -> Void = { [weak self, weak tab] in
             guard let tab, tab.hasRealized else { return }
             self?.aiInputFocused = false
-            let view = tab.browserView
+            let view = tab.engineView
             view.window?.makeKeyAndOrderFront(nil)
             view.focusBrowser()
         }
@@ -252,7 +252,7 @@ extension BrowserStore {
             return u
         }
         if tab.hasRealized {
-            let view = tab.browserView
+            let view = tab.engineView
             if let live = usable(view.liveURL()) { return live }
             if let live = usable(view.currentURL) { return live }
         }

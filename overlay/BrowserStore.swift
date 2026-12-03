@@ -346,13 +346,13 @@ final class BrowserStore: ObservableObject {
         media.resolveTab = { [weak self] browserId in
             guard let self else { return nil }
             if let t = self.tabs.first(where: {
-                $0.hasRealized && Int($0.browserView.browserIdentifier) == browserId
+                $0.hasRealized && Int($0.engineView.browserIdentifier) == browserId
             }) { return t }
             // Web panels (docked side-panel apps like a music player) live outside
             // the tab strip but still feed — and are controlled from — the sidebar
             // now-playing player, so resolve them here too.
             return self.panelTabs.values.first {
-                $0.hasRealized && Int($0.browserView.browserIdentifier) == browserId
+                $0.hasRealized && Int($0.engineView.browserIdentifier) == browserId
             }
         }
         // Video (exclusive-access) fullscreen toggles this so the web card drops
@@ -865,7 +865,7 @@ final class BrowserStore: ObservableObject {
     func removeWebPanel(_ id: WebPanel.ID) {
         // Drop the panel's media so the now-playing player doesn't linger on it.
         if let tab = panelTabs[id], tab.hasRealized {
-            media.forgetTab(browserId: Int(tab.browserView.browserIdentifier))
+            media.forgetTab(browserId: Int(tab.engineView.browserIdentifier))
         }
         settings.webPanels.removeAll { $0.id == id }
         panelTabs[id]?.close()
@@ -923,10 +923,13 @@ final class BrowserStore: ObservableObject {
         // the sibling-view era, which had to guess at first responder). Both
         // perform the command on their own focused frame regardless of OS focus,
         // so this always works.
-        let panelView = activePanelID.flatMap { panelTabs[$0]?.browserView }
+        // Clipboard commands are Chromium-specific (not on BrowserEngineView), so
+        // keep the target concrete via a downcast. Chromium is the only engine,
+        // so the cast always succeeds — behavior is unchanged.
+        let panelView = activePanelID.flatMap { panelTabs[$0]?.engineView as? MoriBrowserView }
         let target: MoriBrowserView? =
             (panelView != nil && NSApp.keyWindow === panelView?.window) ? panelView
-                                                                        : selectedTab?.browserView
+                                                                        : selectedTab?.engineView as? MoriBrowserView
         guard let web = target else { return event }
         switch key {
         case "c": web.copySelection()
@@ -941,7 +944,7 @@ final class BrowserStore: ObservableObject {
     private func routePanelClick(_ event: NSEvent) {
         // 1) If a web panel (child window) is open and the click landed inside
         //    it, let the panel keep the keyboard and stop here.
-        if let id = activePanelID, let panelView = panelTabs[id]?.browserView,
+        if let id = activePanelID, let panelView = panelTabs[id]?.engineView,
            let panelWindow = panelView.window as? PanelChildWindow {
             let clickedInPanel = event.window === panelWindow
                 && panelView.convert(panelView.bounds, to: nil).contains(event.locationInWindow)
@@ -966,17 +969,17 @@ final class BrowserStore: ObservableObject {
         //    after the click and swallows the shortcut again. Hit-test so the
         //    toolbar / omnibox / sidebar keep their own focus; re-assert across a
         //    few run-loop turns (each call is a no-op once the widget holds it).
-        let mainWindow = selectedTab?.browserView.window
+        let mainWindow = selectedTab?.engineView.window
         guard event.window === mainWindow else { return }
         let hit = mainWindow?.contentView?.hitTest(event.locationInWindow)
         let clickedMainWeb: Bool = {
-            guard let web = selectedTab?.browserView else { return false }
+            guard let web = selectedTab?.engineView else { return false }
             return hit === web || (hit?.isDescendant(of: web) ?? false)
         }()
         if clickedMainWeb {
             if aiInputFocused { aiInputFocused = false }
             let reassert: () -> Void = { [weak self] in
-                self?.selectedTab?.browserView.takeKeyboardFocusPreservingPage()
+                self?.selectedTab?.engineView.takeKeyboardFocusPreservingPage()
             }
             DispatchQueue.main.async(execute: reassert)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: reassert)
@@ -1171,7 +1174,7 @@ final class BrowserStore: ObservableObject {
         // Propagate this close to other devices (incognito tabs never sync).
         if tab.profileKey != "incognito" { pendingTabTombstones.insert(id) }
         // Capture the engine id before teardown so the media player drops it.
-        let mediaBrowserId = tab.hasRealized ? Int(tab.browserView.browserIdentifier) : 0
+        let mediaBrowserId = tab.hasRealized ? Int(tab.engineView.browserIdentifier) : 0
         // Remember where it was pointing so Cmd-Shift-T can bring it back.
         let url = tab.urlString
         if url != "about:blank", !url.isEmpty {
@@ -1252,9 +1255,9 @@ final class BrowserStore: ObservableObject {
         // Sleep after selection has moved away so the CEF browser tears down
         // cleanly; the row dims to its asleep state. Pause + forget its media so
         // audio stops and the player doesn't linger.
-        let mediaBrowserId = tab.hasRealized ? Int(tab.browserView.browserIdentifier) : 0
+        let mediaBrowserId = tab.hasRealized ? Int(tab.engineView.browserIdentifier) : 0
         if tab.hasRealized {
-            tab.browserView.sendMediaCommand("pause", value: 0)
+            tab.engineView.sendMediaCommand("pause", value: 0)
         }
         withAnimation(Motion.snappy) { _ = tab.sleep() }
         media.forgetTab(browserId: mediaBrowserId)
@@ -1624,7 +1627,7 @@ final class BrowserStore: ObservableObject {
     /// Toggle native macOS full-screen on the main browser window (Chrome's
     /// ⌃⌘F). Uses the selected tab's window, falling back to the app's main.
     func toggleFullScreen() {
-        (selectedTab?.browserView.window ?? NSApp.mainWindow ?? NSApp.keyWindow)?
+        (selectedTab?.engineView.window ?? NSApp.mainWindow ?? NSApp.keyWindow)?
             .toggleFullScreen(nil)
     }
 

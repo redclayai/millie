@@ -854,7 +854,7 @@ enum BrowserAutomation {
 
     @MainActor
     private static func waitForBrowser(_ tab: BrowserTab, store: BrowserStore) async throws {
-        if tab.browserView.browserIdentifier != 0 { return }
+        if tab.engineView.browserIdentifier != 0 { return }
 
         // `realize()` only flips a (non-@Published) flag. The CEF browser is
         // created lazily by `WebContainerView.updateNSView` once the view is
@@ -870,7 +870,7 @@ enum BrowserAutomation {
         // ~6s budget; cold start (first browser, web area still sizing up) and
         // slow tab mounts can take noticeably longer than the steady-state case.
         for attempt in 0..<60 {
-            if tab.browserView.browserIdentifier != 0 { return }
+            if tab.engineView.browserIdentifier != 0 { return }
             // Re-nudge periodically in case the first render landed before the
             // web container had non-zero bounds (creation bails until it does).
             if attempt % 5 == 4 { store.objectWillChange.send() }

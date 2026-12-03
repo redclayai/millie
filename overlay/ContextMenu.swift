@@ -271,7 +271,7 @@ extension BrowserStore {
     /// captured before the menu is dismissed (dismiss clears `windowPoint`).
     private func webAnchor() -> (NSView, CGPoint)? {
         guard let windowPoint = contextMenu?.windowPoint,
-              let view = (selectedTab?.browserView.window ?? NSApp.keyWindow)?.contentView
+              let view = (selectedTab?.engineView.window ?? NSApp.keyWindow)?.contentView
         else { return nil }
         return (view, view.convert(windowPoint, from: nil))
     }
