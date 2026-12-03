@@ -1089,6 +1089,15 @@ final class BrowserStore: ObservableObject {
     /// blank tab only in new-tab mode (in edit mode it's a no-op).
     func launcherOpen(_ input: String) {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A Shared Collection capability link opens the native read-only viewer
+        // instead of loading a (nonexistent) web page — whether the launcher
+        // would edit the current tab or open a new one. Must be checked here too:
+        // the new-tab path below bypasses navigate()'s own interception.
+        if let token = SharedCollectionLink.token(from: text) {
+            dismissLauncher()
+            openSharedCollection(token: token)
+            return
+        }
         let editing = launcherEditsCurrentTab && selectedTab != nil
         dismissLauncher()
         guard !text.isEmpty else {
@@ -1105,6 +1114,11 @@ final class BrowserStore: ObservableObject {
     /// Open a chosen destination (history / suggestion). Loads into the current
     /// tab in address-bar mode, or a fresh tab otherwise.
     func launcherOpen(url: String) {
+        if let token = SharedCollectionLink.token(from: url) {
+            dismissLauncher()
+            openSharedCollection(token: token)
+            return
+        }
         let editing = launcherEditsCurrentTab && selectedTab != nil
         dismissLauncher()
         if editing {
