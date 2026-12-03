@@ -409,7 +409,7 @@
  import("//build/config/buildflags_paint_preview.gni")
  import("//build/config/chrome_build.gni")
  import("//build/config/compiler/compiler.gni")
-@@ -2538,3 +2539,124 @@
+@@ -2538,3 +2539,125 @@
      ]
    }
  }
@@ -457,6 +457,7 @@
 +      "mori/FindBar.swift",
 +      "mori/FingerprintNoiseStore.swift",
 +      "mori/FontRegistry.swift",
++      "mori/GitLabOAuth.swift",
 +      "mori/Glass.swift",
 +      "mori/GradientEngine.swift",
 +      "mori/GradientTheme.swift",

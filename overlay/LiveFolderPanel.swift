@@ -32,6 +32,8 @@ private struct LiveFolderCard: View {
     @State private var target = ""
     @State private var token = ""
     @State private var account = ""
+    @State private var showSelfHostedToken = false
+    @ObservedObject private var gitlab = GitLabAuth.shared
     @FocusState private var targetFocused: Bool
 
     private var trimmedTarget: String {
@@ -40,9 +42,16 @@ private struct LiveFolderCard: View {
     private var trimmedToken: String { token.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedAccount: String { account.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canAdd: Bool {
-        !trimmedTarget.isEmpty
-            && (!kind.needsToken || !trimmedToken.isEmpty)
-            && (!kind.needsAccount || !trimmedAccount.isEmpty)
+        guard !trimmedTarget.isEmpty else { return false }
+        switch kind {
+        case .gitlabMRs:
+            // Either signed in with GitLab (gitlab.com) or a self-hosted token.
+            return gitlab.isConnected || !trimmedToken.isEmpty
+        case .jiraIssues:
+            return !trimmedToken.isEmpty && !trimmedAccount.isEmpty
+        default:
+            return true
+        }
     }
     private var targetLabel: String {
         switch kind {
@@ -93,7 +102,7 @@ private struct LiveFolderCard: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("A live folder keeps its links in sync with an outside source — an RSS feed, a GitHub repo's open pull requests or issues, GitLab merge requests, or Jira issues (GitLab and Jira need an API token).")
+            Text("A live folder keeps its links in sync with an outside source — an RSS feed, a GitHub repo's open pull requests or issues, GitLab merge requests (log in with GitLab), or Jira issues (needs an API token).")
                 .font(Typography.ui(Typography.label))
                 .foregroundStyle(p.mutedForeground.color)
                 .fixedSize(horizontal: false, vertical: true)
@@ -131,10 +140,17 @@ private struct LiveFolderCard: View {
                 }
             }
 
-            if kind.needsToken {
+            if kind == .gitlabMRs {
+                field("GitLab") { gitlabAuthControl }
+                if showSelfHostedToken {
+                    field("Access token") {
+                        secureField("Self-hosted access token", text: $token)
+                            .onSubmit(add)
+                    }
+                }
+            } else if kind == .jiraIssues {
                 field("API token") {
-                    secureField(kind == .gitlabMRs ? "GitLab personal access token" : "Jira API token",
-                                text: $token)
+                    secureField("Jira API token", text: $token)
                         .onSubmit(add)
                 }
             }
@@ -171,7 +187,7 @@ private struct LiveFolderCard: View {
         guard canAdd else { return }
         // Credentials are kept only for kinds that need them; RSS/GitHub stay anonymous.
         let source = LiveFolderSource(kind: kind, target: trimmedTarget,
-                                      token: kind.needsToken ? trimmedToken : nil,
+                                      token: trimmedToken.isEmpty ? nil : trimmedToken,
                                       account: kind.needsAccount ? trimmedAccount : nil)
         let folderName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = folderName.isEmpty ? defaultName(for: source) : folderName
@@ -200,6 +216,61 @@ private struct LiveFolderCard: View {
     private func repoName(_ slug: String) -> String {
         slug.replacingOccurrences(of: "https://github.com/", with: "")
             .split(separator: "/").last.map(String.init) ?? slug
+    }
+
+    // MARK: GitLab login control
+
+    @ViewBuilder private var gitlabAuthControl: some View {
+        if gitlab.isConnected {
+            HStack(spacing: 8) {
+                Icon(name: "checkmark.circle.fill", size: 13)
+                    .foregroundStyle(.green)
+                Text("Connected as @\(gitlab.connectedUsername ?? "")")
+                    .font(Typography.ui(Typography.base))
+                    .foregroundStyle(p.foreground.color)
+                Button("Log out") { gitlab.logOut() }
+                    .buttonStyle(.plain)
+                    .font(Typography.ui(Typography.label))
+                    .foregroundStyle(p.mutedForeground.color)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Button(action: { gitlab.logIn() }) {
+                    HStack(spacing: 6) {
+                        if gitlab.isAuthorizing {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Icon(name: "arrow.trianglehead.merge", size: 12)
+                        }
+                        Text(gitlab.isAuthorizing ? "Waiting for GitLab…" : "Log in with GitLab")
+                            .font(Typography.ui(Typography.base, weight: .medium))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: Radius.md)
+                        .fill(Color(red: 0.89, green: 0.33, blue: 0.13)))
+                }
+                .buttonStyle(.plain)
+                .disabled(gitlab.isAuthorizing || !gitlab.isConfigured)
+
+                if let err = gitlab.lastError {
+                    Text(err)
+                        .font(Typography.ui(Typography.label))
+                        .foregroundStyle(.red)
+                } else if !gitlab.isConfigured {
+                    Text("GitLab login isn't set up in this build.")
+                        .font(Typography.ui(Typography.label))
+                        .foregroundStyle(p.mutedForeground.color)
+                }
+
+                Button(showSelfHostedToken ? "Hide access token" : "Self-hosted GitLab? Use a token") {
+                    showSelfHostedToken.toggle()
+                }
+                .buttonStyle(.plain)
+                .font(Typography.ui(Typography.label))
+                .foregroundStyle(p.mutedForeground.color)
+            }
+        }
     }
 
     // MARK: Small styled primitives (SettingsView's are file-private)

@@ -281,9 +281,6 @@ final class LiveFolderStore: ObservableObject {
     /// `target` is `group/project`, `host/group/project` (self-hosted), or a full
     /// URL. The token goes only to the resolved host.
     private static func fetchGitLab(target: String, token: String?, limit: Int) async throws -> [LiveFolderItem] {
-        guard let token = token?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else {
-            throw LiveFolderError(message: "Add a GitLab access token")
-        }
         var t = target.trimmingCharacters(in: .whitespacesAndNewlines)
         for prefix in ["https://", "http://"] where t.lowercased().hasPrefix(prefix) {
             t = String(t.dropFirst(prefix.count))
@@ -310,7 +307,20 @@ final class LiveFolderStore: ObservableObject {
                         URLQueryItem(name: "per_page", value: String(limit)),
                         URLQueryItem(name: "order_by", value: "updated_at")]
         guard let url = c.url else { throw LiveFolderError(message: "Use group/project") }
-        let data = try await load(url, accept: "application/json", headers: ["PRIVATE-TOKEN": token])
+
+        // Auth: an explicit personal access token (self-hosted, or a user who
+        // pasted one) goes in the PRIVATE-TOKEN header on any host. Otherwise use
+        // the GitLab OAuth login — gitlab.com only, since the app's client_id is
+        // registered there.
+        let data: Data
+        if let token = token?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
+            data = try await load(url, accept: "application/json", headers: ["PRIVATE-TOKEN": token])
+        } else {
+            guard host == "gitlab.com" else {
+                throw LiveFolderError(message: "Self-hosted GitLab needs an access token.")
+            }
+            data = try await gitlabOAuthFetch(url)
+        }
         guard let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             throw LiveFolderError(message: "Couldn't read GitLab response")
         }
@@ -333,6 +343,36 @@ final class LiveFolderStore: ObservableObject {
         }
         if out.isEmpty { throw LiveFolderError(message: "No open merge requests") }
         return out
+    }
+
+    /// Fetch a gitlab.com API URL with the signed-in OAuth access token (Bearer),
+    /// refreshing once on a 401 before giving up. Translates `GitLabAuthError`
+    /// (e.g. "not signed in") into a `LiveFolderError` so it surfaces inline.
+    private static func gitlabOAuthFetch(_ url: URL) async throws -> Data {
+        func attempt(_ bearer: String) async throws -> (Data, Int) {
+            var req = URLRequest(url: url)
+            req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            let (data, response) = try await URLSession.shared.data(for: req)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        do {
+            let token = try await GitLabAuth.accessToken()
+            var (data, status) = try await attempt(token)
+            if status == 401 {
+                let fresh = try await GitLabAuth.accessToken(forceRefresh: true)
+                (data, status) = try await attempt(fresh)
+            }
+            guard (200...299).contains(status) else {
+                if status == 401 || status == 403 {
+                    throw LiveFolderError(message: "GitLab authorization failed — log in again.")
+                }
+                throw LiveFolderError(message: "GitLab returned HTTP \(status)")
+            }
+            return data
+        } catch let e as GitLabAuthError {
+            throw LiveFolderError(message: e.message)
+        }
     }
 
     // MARK: Jira
