@@ -571,11 +571,13 @@ class MoriExtensionSidePanel : public extensions::ExtensionView,
 
   void Show(std::unique_ptr<extensions::ExtensionViewHost> host,
             const std::string& extension_id,
-            const std::string& title) {
+            const std::string& title,
+            const GURL& url) {
     Close();
     host_ = std::move(host);
     extension_id_ = extension_id;
     title_ = title;
+    url_ = url;
     host_->AddObserver(this);
     host_->set_view(this);
     host_->SetCloseHandler(base::BindOnce(^(extensions::ExtensionHost* h) {
@@ -595,11 +597,30 @@ class MoriExtensionSidePanel : public extensions::ExtensionView,
     host_.reset();
     extension_id_.clear();
     title_.clear();
+    url_ = GURL();
     PostNotification(kSidePanelChanged);
   }
 
   bool IsOpenFor(const std::string& extension_id) const {
     return host_ && extension_id_ == extension_id;
+  }
+
+  const GURL& url() const { return url_; }
+
+  // Force the first composited frame (and focus) once the window controller has
+  // keyed the borderless child window. See +focusSidePanel.
+  void FocusContents() {
+    if (host_ && host_->host_contents()) {
+      host_->host_contents()->WasShown();
+      host_->host_contents()->Focus();
+    }
+  }
+
+  // Repaint without stealing focus (re-show / resize kick). See +repaintSidePanel.
+  void RepaintContents() {
+    if (host_ && host_->host_contents()) {
+      host_->host_contents()->WasShown();
+    }
   }
   NSView* view() const {
     return host_ ? host_->host_contents()->GetNativeView().GetNativeNSView()
@@ -623,7 +644,16 @@ class MoriExtensionSidePanel : public extensions::ExtensionView,
                            const input::NativeWebKeyboardEvent& event) override {
     return false;
   }
-  void OnLoaded() override {}
+  void OnLoaded() override {
+    // Mark the contents visible so they composite even in the borderless child
+    // window, and re-post so the SwiftUI host re-attaches now that the native
+    // WebContents view exists (Show() posts before the renderer is created, so
+    // the first attach can see a nil view()).
+    if (host_ && host_->host_contents()) {
+      host_->host_contents()->WasShown();
+    }
+    PostNotification(kSidePanelChanged);
+  }
 
   // extensions::ExtensionHostObserver:
   void OnExtensionHostDestroyed(extensions::ExtensionHost* host) override {
@@ -631,6 +661,7 @@ class MoriExtensionSidePanel : public extensions::ExtensionView,
       host_.release();  // Owner is destroying it; don't double-delete.
       extension_id_.clear();
       title_.clear();
+      url_ = GURL();
       PostNotification(kSidePanelChanged);
     }
   }
@@ -642,6 +673,7 @@ class MoriExtensionSidePanel : public extensions::ExtensionView,
   std::unique_ptr<extensions::ExtensionViewHost> host_;
   std::string extension_id_;
   std::string title_;
+  GURL url_;  // the resolved side-panel URL currently shown (for re-resolution)
 };
 
 // Inserted unowned → the Millie tab-strip observer adopts it as a new tab.
@@ -1177,17 +1209,78 @@ NSString* InstallTypeString(const extensions::Extension& extension) {
   if (!tab) {
     return NO;
   }
+  const GURL url = extension->ResolveExtensionURL(*options.path);
   auto host = extensions::ExtensionViewHostFactory::CreateSidePanelHost(
-      *extension, extension->ResolveExtensionURL(*options.path), browser, tab);
+      *extension, url, browser, tab);
   if (!host) {
     return NO;
   }
-  side_panel->Show(std::move(host), extension->id(), extension->name());
+  side_panel->Show(std::move(host), extension->id(), extension->name(), url);
   return YES;
 }
 
 + (void)closeSidePanel {
   MoriExtensionSidePanel::Shared()->Close();
+}
+
++ (void)focusSidePanel {
+  MoriExtensionSidePanel::Shared()->FocusContents();
+}
+
++ (void)repaintSidePanel {
+  MoriExtensionSidePanel::Shared()->RepaintContents();
+}
+
++ (void)reresolveSidePanelForActiveTab {
+  auto* side_panel = MoriExtensionSidePanel::Shared();
+  NSString* openId = side_panel->extension_id();
+  if (!openId) {
+    return;  // Nothing open — nothing to re-resolve.
+  }
+  // ActiveBrowser(): the side-panel host must match the extension's profile.
+  Browser* browser = mori::ActiveBrowser();
+  Profile* profile = MoriProfile();
+  if (!browser || !profile) {
+    return;
+  }
+  const std::string extension_id = base::SysNSStringToUTF8(openId);
+  const extensions::Extension* extension =
+      extensions::ExtensionRegistry::Get(profile)
+          ->enabled_extensions()
+          .GetByID(extension_id);
+  if (!extension) {
+    side_panel->Close();  // Extension went away.
+    return;
+  }
+  content::WebContents* contents = ActiveWebContents();
+  auto* service = extensions::SidePanelService::Get(profile);
+  if (!contents || !service) {
+    return;
+  }
+  const int tab_id = sessions::SessionTabHelper::IdForTab(contents).id();
+  extensions::api::side_panel::PanelOptions options = service->GetOptions(
+      *extension, tab_id >= 0 ? std::optional<int>(tab_id) : std::nullopt);
+  // No path or explicitly disabled for this tab → the contextual panel does not
+  // apply here; close the single host. (A global panel returns its default path
+  // for every tab, so it stays open — see below.)
+  if (!options.path || (options.enabled && !*options.enabled)) {
+    side_panel->Close();
+    return;
+  }
+  const GURL url = extension->ResolveExtensionURL(*options.path);
+  if (url == side_panel->url()) {
+    return;  // Same resolved panel — the one host persists across tabs.
+  }
+  tabs::TabInterface* tab = tabs::TabInterface::MaybeGetFromContents(contents);
+  if (!tab) {
+    return;
+  }
+  auto host = extensions::ExtensionViewHostFactory::CreateSidePanelHost(
+      *extension, url, browser, tab);
+  if (!host) {
+    return;
+  }
+  side_panel->Show(std::move(host), extension->id(), extension->name(), url);
 }
 
 + (void)closePopup {
