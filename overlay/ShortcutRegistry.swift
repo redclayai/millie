@@ -474,6 +474,12 @@ enum MoriCommands {
                          isEnabled: { store, _ in store.settingsVisible }) {
                 $0.settingsVisible = false
             },
+            MoriShortcut("dismissEasel",
+                         modifiers: [],
+                         key: "escape",
+                         isEnabled: { store, _ in store.activeEaselID != nil }) {
+                $0.activeEaselID = nil
+            },
             MoriShortcut("dismissContextCreation",
                          modifiers: [],
                          key: "escape",

@@ -46,10 +46,11 @@ struct LibraryPanel: View {
     @ObservedObject private var history = HistoryStore.shared
     @ObservedObject private var bookmarks = BookmarkStore.shared
     @ObservedObject private var archive = ArchiveStore.shared
+    @ObservedObject private var easels = EaselStore.shared
     @Environment(\.palette) private var p
 
     enum Tab: String, CaseIterable {
-        case history = "History", bookmarks = "Bookmarks", archive = "Archive"
+        case history = "History", bookmarks = "Bookmarks", archive = "Archive", easels = "Easels"
     }
     @State private var tab: Tab = .history
 
@@ -198,6 +199,33 @@ struct LibraryPanel: View {
                     .padding(8)
                 }
             }
+        case .easels:
+            ScrollView {
+                LazyVStack(spacing: 1) {
+                    Button {
+                        openEasel(easels.newEasel().id)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Icon(name: "plus", size: 15)
+                            Text("New Easel")
+                                .font(Typography.ui(Typography.base, weight: .medium))
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundStyle(p.foreground.color)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    ForEach(easels.easels) { easel in
+                        EaselRow(easel: easel) { openEasel(easel.id) }
+                            .contextMenu {
+                                Button("Delete", role: .destructive) { easels.delete(easel.id) }
+                            }
+                    }
+                }
+                .padding(8)
+            }
         case .archive:
             if archive.tabs.isEmpty {
                 emptyState("archivebox", "No archived tabs")
@@ -234,6 +262,11 @@ struct LibraryPanel: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 44)
+    }
+
+    private func openEasel(_ id: UUID) {
+        store.activeEaselID = id
+        isOpen = false
     }
 
     private func open(_ url: String) {
