@@ -25,6 +25,7 @@ enum ProtectedMediaSites {
         "disneyplus.com",
         "max.com",
         "primevideo.com",
+        "peacocktv.com",
         "open.spotify.com",
     ]
 
