@@ -409,7 +409,7 @@
  import("//build/config/buildflags_paint_preview.gni")
  import("//build/config/chrome_build.gni")
  import("//build/config/compiler/compiler.gni")
-@@ -2538,3 +2539,118 @@
+@@ -2538,3 +2539,124 @@
      ]
    }
  }
@@ -446,6 +446,7 @@
 +      "mori/Components.swift",
 +      "mori/ContextMenu.swift",
 +      "mori/Contexts.swift",
++      "mori/CookieHandoff.swift",
 +      "mori/DownloadStore.swift",
 +      "mori/DownloadsPanel.swift",
 +      "mori/EaselCanvas.swift",
@@ -475,12 +476,16 @@
 +      "mori/MillieUpdater.swift",
 +      "mori/MillyAIClient.swift",
 +      "mori/MoriRoot.swift",
++      "mori/MoriWebKitView.swift",
 +      "mori/MorphingFolderIcon.swift",
 +      "mori/OKLCH.swift",
 +      "mori/PasskeyAuthenticator.swift",
 +      "mori/PasskeySupport.swift",
 +      "mori/Peek.swift",
 +      "mori/PiPWindowStyler.swift",
++      "mori/ProtectedMediaRouting.swift",
++      "mori/ProtectedMediaSites.swift",
++      "mori/ProtectedMediaStore.swift",
 +      "mori/Reader.swift",
 +      "mori/RootView.swift",
 +      "mori/RouteStore.swift",
@@ -506,6 +511,7 @@
 +      "mori/TopDomains.swift",
 +      "mori/URLCleaner.swift",
 +      "mori/WebContainerView.swift",
++      "mori/WebKitStores.swift",
 +      "mori/WelcomeOverlay.swift",
 +    ]
 +    bridge_header = "mori/mori_bridge.h"
