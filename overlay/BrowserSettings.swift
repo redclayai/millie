@@ -109,6 +109,15 @@ final class BrowserSettings: ObservableObject {
         }
     }
 
+    /// Route protected-media / DRM sites (Netflix, Disney+, Max, Prime Video,
+    /// Spotify) through the WebKit/FairPlay engine so they play where Chromium's
+    /// VMP-less L3 Widevine is blocked. Default ON. Per-site overrides (force a
+    /// site to stay in Chromium, or opt an unlisted site into WebKit) live in
+    /// `ProtectedMediaStore`.
+    @Published var protectedMediaWebKit: Bool {
+        didSet { defaults.set(protectedMediaWebKit, forKey: Key.protectedMediaWebKit) }
+    }
+
     /// Developer convenience (Arc parity): auto-open DevTools when a tab lands on
     /// a local development server (localhost / 127.0.0.1 / .localhost / .test).
     @Published var autoDevToolsOnLocalhost: Bool {
@@ -357,6 +366,7 @@ final class BrowserSettings: ObservableObject {
         static let httpsOnly = "mori.httpsOnly"
         static let superCopyStripsTracking = "mori.superCopyStripsTracking"
         static let fingerprintNoise = "mori.fingerprintNoise"
+        static let protectedMediaWebKit = "mori.protectedMediaWebKit"
         static let autoDevToolsOnLocalhost = "mori.autoDevToolsOnLocalhost"
         static let previewOnHover = "mori.previewOnHover"
         static let welcomeSeen = "mori.welcomeSeen"
@@ -410,6 +420,7 @@ final class BrowserSettings: ObservableObject {
         httpsOnly = defaults.object(forKey: Key.httpsOnly) as? Bool ?? false
         superCopyStripsTracking = defaults.object(forKey: Key.superCopyStripsTracking) as? Bool ?? true
         fingerprintNoise = defaults.object(forKey: Key.fingerprintNoise) as? Bool ?? false
+        protectedMediaWebKit = defaults.object(forKey: Key.protectedMediaWebKit) as? Bool ?? true
         autoDevToolsOnLocalhost = defaults.object(forKey: Key.autoDevToolsOnLocalhost) as? Bool ?? false
         previewOnHover = defaults.object(forKey: Key.previewOnHover) as? Bool ?? true
         welcomeSeen = defaults.object(forKey: Key.welcomeSeen) as? Bool ?? false
@@ -468,7 +479,7 @@ final class BrowserSettings: ObservableObject {
     static var syncedDefaultsKeys: [String] {
         [Key.homepage, Key.newTab, Key.engine, Key.customEngine, Key.blockAds,
          Key.safeBrowsing, Key.httpsOnly, Key.superCopyStripsTracking, Key.fingerprintNoise,
-         Key.autoDevToolsOnLocalhost,
+         Key.protectedMediaWebKit, Key.autoDevToolsOnLocalhost,
          Key.previewOnHover, Key.aiIntegrationEnabled, Key.sharesPageWithAI,
          Key.theme, Key.sidebarOnLaunch, Key.sidebarPosition, Key.sidebarWidth,
          Key.gradientTheme, Key.autoPiP, Key.autoSleepMinutes, Key.splitRatio,
@@ -491,6 +502,7 @@ final class BrowserSettings: ObservableObject {
         if let v = d.object(forKey: Key.safeBrowsing) as? Bool { set(\.safeBrowsingEnabled, v) }
         if let v = d.object(forKey: Key.httpsOnly) as? Bool { set(\.httpsOnly, v) }
         if let v = d.object(forKey: Key.fingerprintNoise) as? Bool { set(\.fingerprintNoise, v) }
+        if let v = d.object(forKey: Key.protectedMediaWebKit) as? Bool { set(\.protectedMediaWebKit, v) }
         if let v = d.object(forKey: Key.aiIntegrationEnabled) as? Bool { set(\.aiIntegrationEnabled, v) }
         if let v = d.object(forKey: Key.sharesPageWithAI) as? Bool { set(\.sharesPageWithAI, v) }
         set(\.theme, ThemePreference(rawValue: d.string(forKey: Key.theme) ?? "") ?? .system)

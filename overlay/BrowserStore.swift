@@ -682,6 +682,10 @@ final class BrowserStore: ObservableObject {
         }
         tab.onDidNavigate = { [weak self] tab, url in
             guard let self else { return }
+            // A Chromium tab that navigated into a protected-media host is
+            // reopened on the WebKit/FairPlay engine (Cra-style). If it diverts,
+            // skip the rest — the WebKit load fires its own navigation callbacks.
+            if self.maybeReopenInWebKit(for: tab, url: url) { return }
             self.applyRouting(for: tab, url: url)
             self.maybeAutoOpenDevTools(for: tab, url: url)
         }

@@ -428,6 +428,20 @@ struct SettingsView: View {
                 FingerprintAllowlistEditor(fpNoise: fpNoise)
                     .padding(.leading, 2)
             }
+
+            Hairline().opacity(0.5)
+
+            ToggleRow(isOn: $settings.protectedMediaWebKit) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Play DRM streaming in the FairPlay engine")
+                        .font(Typography.ui(Typography.base))
+                        .foregroundStyle(p.foreground.color)
+                    Text("Load Netflix, Disney+, Max, Prime Video and Spotify in a WebKit/FairPlay engine so protected video plays where Chromium's streaming support is blocked. Every other site is unaffected. Turn this off to keep all sites in the main engine.")
+                        .font(Typography.ui(Typography.label))
+                        .foregroundStyle(p.mutedForeground.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
     }
 

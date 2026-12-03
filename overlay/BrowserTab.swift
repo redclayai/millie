@@ -109,15 +109,35 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// behind the caller's back.
     var engineView: BrowserEngineView {
         if let existing = _engineView { return existing }
-        let view = MoriBrowserView(url: urlString)
-        // Must be set before the view enters a window: the engine tab (and thus
-        // its profile/cookie jar) is created lazily in viewDidMoveToWindow.
-        view.profileKey = profileKey
-        view.navDelegate = self
+        let view: BrowserEngineView
+        // Protected-media hosts (Netflix, Disney+, Max, Prime Video, Spotify)
+        // load through the WebKit/FairPlay engine; everything else stays on
+        // Chromium (byte-identical to before). A tab typed/restored/opened
+        // directly at a protected host mints WebKit from the start — no cookie
+        // handoff needed (fresh tab). A Chromium tab that *navigates into* a
+        // protected host is reopened via `BrowserStore.maybeReopenInWebKit`.
+        if ProtectedMediaSites.engine(forURL: urlString) == .webkit {
+            let wk = MoriWebKitView(url: urlString, profileKey: profileKey)
+            wk.navDelegate = self
+            view = wk
+        } else {
+            let chromium = MoriBrowserView(url: urlString)
+            // Must be set before the view enters a window: the engine tab (and
+            // thus its profile/cookie jar) is created lazily in
+            // viewDidMoveToWindow.
+            chromium.profileKey = profileKey
+            chromium.navDelegate = self
+            view = chromium
+        }
         _engineView = view
         return view
     }
     private var _engineView: BrowserEngineView?
+
+    /// Which engine currently backs this tab (nil engine → Chromium default).
+    var engineKind: BrowserEngineKind {
+        _engineView is MoriWebKitView ? .webkit : .chromium
+    }
 
     /// Engine profile key isolating this tab's cookies/cache/storage (see
     /// MoriBrowserView.profileKey). Set from the owning Space's Profile at
@@ -189,22 +209,35 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         super.init()
     }
 
-    /// Force the native view (and CEF browser) into existence, waking a sleeping
-    /// tab in the process.
+    /// Force the native engine view into existence, waking a sleeping tab in the
+    /// process. Returns the engine as the `BrowserEngineView` protocol: it may be
+    /// Chromium (`MoriBrowserView`) or WebKit (`MoriWebKitView`). BrowserTab's
+    /// own Chromium-only internals (JavaScript eval, absolute zoom, image
+    /// copy/save/inspect) downcast at their call site and degrade for WebKit.
     @discardableResult
-    func realize() -> MoriBrowserView {
+    func realize() -> BrowserEngineView {
         isRealized = true
         if isAsleep {
             isAsleep = false
             _engineView?.wakeBrowser()
         }
-        // Chromium is the only engine in this phase, so the live engine view is
-        // always a MoriBrowserView. realize() returns the concrete type because
-        // BrowserTab's own internals (JavaScript eval, zoom factor, image
-        // copy/save/inspect) drive Chromium-specific methods not on the protocol.
-        let view = engineView as! MoriBrowserView
+        let view = engineView
         view.setTabPinned(desiredChromePinnedState)
         return view
+    }
+
+    /// Reopen this tab on the WebKit/FairPlay engine at `url` (protected-media
+    /// reopen, Cra-style). Tears down the live Chromium engine and re-mints via
+    /// the `engineView` getter, which picks WebKit because `url` is a protected
+    /// host. The cookie handoff must already have run (see
+    /// `BrowserStore.maybeReopenInWebKit`).
+    func reopenInWebKit(url: String) {
+        _engineView?.sendMediaCommand("pause", value: 0)
+        _engineView?.closeBrowser()
+        _engineView = nil
+        isRealized = false
+        isAsleep = false
+        load(url)   // mints the WebKit engine (url is protected) and loads it
     }
 
     var hasRealized: Bool { isRealized }
@@ -365,8 +398,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// via Chromium's native pipeline. Operates on the already-decoded bitmap,
     /// so it's immune to page CORS. Returns false when there's no live browser.
     func copyImage(at windowPoint: CGPoint) -> Bool {
-        guard isRealized else { return false }
-        return realize().copyImage(atWindowPoint: windowPoint)
+        guard isRealized, let view = realize() as? MoriBrowserView else { return false }
+        return view.copyImage(atWindowPoint: windowPoint)
     }
 
     /// Save the image under `windowPoint`. http(s) images download by URL
@@ -374,15 +407,15 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     /// the renderer at the point. Returns false when the browser is unavailable.
     @discardableResult
     func saveImage(url: String, at windowPoint: CGPoint) -> Bool {
-        guard isRealized else { return false }
-        return realize().saveImageURL(url, atWindowPoint: windowPoint)
+        guard isRealized, let view = realize() as? MoriBrowserView else { return false }
+        return view.saveImageURL(url, atWindowPoint: windowPoint)
     }
 
     /// Open DevTools and inspect the element under `windowPoint`.
     @discardableResult
     func inspectElement(at windowPoint: CGPoint) -> Bool {
-        guard isRealized else { return false }
-        return realize().inspectElement(atWindowPoint: windowPoint)
+        guard isRealized, let view = realize() as? MoriBrowserView else { return false }
+        return view.inspectElement(atWindowPoint: windowPoint)
     }
 
     @MainActor
@@ -397,7 +430,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     @MainActor
     private func evaluateJavaScript(_ source: String, inMediaWorld: Bool) async throws -> Any {
-        let view = realize()
+        // JavaScript evaluation routes through Chromium's CDP path; on the WebKit
+        // engine (DRM tabs) it is unavailable, so Boosts / media agent / reader /
+        // automation degrade to a thrown `browserUnavailable` rather than running.
+        guard let view = realize() as? MoriBrowserView else {
+            throw BrowserAutomationError.browserUnavailable
+        }
         return try await withCheckedThrowingContinuation { continuation in
             var didResume = false
             func resumeOnce(_ result: Result<Any, Error>) {
@@ -436,7 +474,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     func setZoomFactor(_ factor: Double) {
         let safeFactor = min(max(factor, 0.25), 5.0)
         zoomLevel = log(safeFactor) / log(1.2)
-        realize().setZoomFactor(safeFactor)
+        let view = realize()
+        if let chromium = view as? MoriBrowserView {
+            chromium.setZoomFactor(safeFactor)
+        } else if let webkit = view as? MoriWebKitView {
+            webkit.setZoomFactor(safeFactor)
+        }
     }
 
     // MARK: Find-in-page / devtools / print
@@ -596,5 +639,84 @@ extension BrowserTab: MoriBrowserViewDelegate {
                      ofMatches count: Int32) {
         self.findOrdinal = Int(ordinal)
         self.findCount = Int(count)
+    }
+
+    /// Find-in-page result from the WebKit engine (which reports only a boolean
+    /// match, not an ordinal/total). Called by `MoriWebKitView.findText`.
+    func engineDidUpdateFind(ordinal: Int, count: Int) {
+        self.findOrdinal = ordinal
+        self.findCount = count
+    }
+}
+
+// MARK: - MoriEngineObserver (WebKit engine callbacks)
+
+/// The WebKit engine (`MoriWebKitView`) drives navigation state through this
+/// engine-agnostic Swift protocol instead of the ObjC `MoriBrowserViewDelegate`
+/// (whose methods require a concrete `MoriBrowserView` parameter a WebKit view
+/// cannot supply). These methods funnel into exactly the same `@Published`
+/// state, `HistoryStore`, routing and Safe-Browsing paths as the Chromium
+/// delegate above; `view` is ignored (BrowserTab identifies itself as `self`),
+/// mirroring how the ObjC callbacks never read their `view` parameter either.
+/// Chromium-only side effects (Boost CSS/JS injection, media agent, context-menu
+/// hook, favicon image decode) are deliberately NOT run here — they depend on
+/// the CDP `evaluateJavaScript` path the WebKit engine does not have.
+extension BrowserTab: MoriEngineObserver {
+    func engine(_ view: BrowserEngineView, didChangeTitle title: String) {
+        self.title = title.isEmpty ? "Untitled" : title
+        if profileKey != "incognito" {
+            HistoryStore.shared.updateTitle(self.title, for: urlString, profileKey: profileKey)
+        }
+        onMetadataChanged?(self)
+    }
+
+    func engine(_ view: BrowserEngineView, didChangeURL url: String) {
+        updateURL(url)
+    }
+
+    func engine(_ view: BrowserEngineView,
+                didChangeLoading isLoading: Bool,
+                canGoBack: Bool,
+                canGoForward: Bool) {
+        if isLoading {
+            didFail = false
+            failError = ""
+        }
+        self.isLoading = isLoading
+        self.canGoBack = canGoBack
+        self.canGoForward = canGoForward
+    }
+
+    func engine(_ view: BrowserEngineView, didCommitNavigationToURL url: String) {
+        // Safe Browsing parity: block known phishing/malware hosts on commit.
+        if BrowserSettings.shared.safeBrowsingEnabled,
+           !bypassedThreatHosts.contains(URLComponents(string: url)?.host?.lowercased() ?? ""),
+           ThreatStore.shared.isBlocked(urlString: url) {
+            stop()
+            onThreatBlocked?(self, url)
+            return
+        }
+        updateURL(url)
+        onDidNavigate?(self, url)
+    }
+
+    func engine(_ view: BrowserEngineView,
+                didFinishNavigationToURL url: String,
+                httpStatusCode: Int) {
+        updateURL(url)
+    }
+
+    func engine(_ view: BrowserEngineView, didFailLoad errorText: String, failedURL: String) {
+        self.failError = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.didFail = true
+    }
+
+    func engine(_ view: BrowserEngineView, requestsNewTabWithURL url: String) {
+        onRequestNewTab?(url)
+    }
+
+    func engine(_ view: BrowserEngineView, didChangeFaviconURL url: String?) {
+        self.faviconURL = url
+        if url != nil { onMetadataChanged?(self) }
     }
 }
