@@ -52,8 +52,15 @@ struct LiveFolderSource: Codable, Equatable, Hashable {
     var limit: Int
     /// API token (GitLab personal access token / Jira API token). Only ever sent
     /// to the host named in `target`. nil for RSS / GitHub.
-    var token: String?
-    /// Jira account email (Basic-auth username). nil for other kinds.
+    ///
+    /// Transient: deliberately excluded from Codable so it never lands in the
+    /// session JSON on disk. The durable copy lives in the Keychain keyed by the
+    /// owning folder's id (see `LiveFolderStore.refresh` / `BrowserStore.addLiveFolder`).
+    /// It stays populated in memory for the current session so a refresh works
+    /// immediately after the folder is added, before any Keychain round-trip.
+    var token: String? = nil
+    /// Jira account email (Basic-auth username). nil for other kinds. Not a
+    /// secret, so it is persisted normally.
     var account: String?
 
     init(kind: Kind, target: String, limit: Int = 20, token: String? = nil, account: String? = nil) {
@@ -64,14 +71,24 @@ struct LiveFolderSource: Codable, Equatable, Hashable {
         self.account = account
     }
 
-    private enum CodingKeys: String, CodingKey { case kind, target, limit, token, account }
+    // `token` is intentionally absent from CodingKeys so it is neither written
+    // nor read from disk; it is handled out-of-band via the Keychain.
+    private enum CodingKeys: String, CodingKey { case kind, target, limit, account }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         kind = try c.decode(Kind.self, forKey: .kind)
         target = try c.decode(String.self, forKey: .target)
         limit = (try c.decodeIfPresent(Int.self, forKey: .limit)) ?? 20
-        token = try c.decodeIfPresent(String.self, forKey: .token)
         account = try c.decodeIfPresent(String.self, forKey: .account)
+        // token stays nil here; refresh() injects it from the Keychain.
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(target, forKey: .target)
+        try c.encode(limit, forKey: .limit)
+        try c.encodeIfPresent(account, forKey: .account)
+        // token deliberately not encoded — see the property's doc comment.
     }
 }
 
@@ -128,9 +145,17 @@ final class LiveFolderStore: ObservableObject {
 
     /// Fetch one folder's source. No-op if it isn't live or a refresh is already
     /// in flight for it.
+    /// Keychain account under which a folder's API token is stored.
+    static func tokenAccount(for id: UUID) -> String { "livefolder.token.\(id.uuidString)" }
+
     func refresh(_ folder: TabFolder) {
-        guard let source = folder.liveSource, !refreshing.contains(folder.id) else { return }
+        guard var source = folder.liveSource, !refreshing.contains(folder.id) else { return }
         let id = folder.id
+        // Pull the secret from the Keychain if the in-memory copy is empty
+        // (e.g. after an app restart, when the persisted source has no token).
+        if source.kind.needsToken, (source.token?.isEmpty ?? true) {
+            source.token = Keychain.get(Self.tokenAccount(for: id))
+        }
         refreshing.insert(id)
         // Capture only Sendable values (source, id); deliver results back on the
         // main actor via the singleton — no non-Sendable self in the Task.
@@ -154,6 +179,7 @@ final class LiveFolderStore: ObservableObject {
     /// Drop cached state for a removed folder.
     func forget(_ id: UUID) {
         items[id] = nil; lastUpdated[id] = nil; errors[id] = nil; refreshing.remove(id)
+        Keychain.delete(Self.tokenAccount(for: id))
     }
 
     // MARK: Fetch (off-main; nonisolated)

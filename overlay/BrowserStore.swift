@@ -1821,6 +1821,11 @@ final class BrowserStore: ObservableObject {
     func addLiveFolder(name: String, source: LiveFolderSource) -> TabFolder {
         let folder = TabFolder(name: name, symbol: source.kind.symbol,
                                isExpanded: true, liveSource: source)
+        // Persist the API token in the Keychain keyed by the folder id; it is
+        // deliberately stripped from the session JSON (see LiveFolderSource).
+        if source.kind.needsToken, let token = source.token?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
+            Keychain.set(token, for: LiveFolderStore.tokenAccount(for: folder.id))
+        }
         withAnimation(Motion.snappy) { folders.append(folder) }
         scheduleSessionSave()
         LiveFolderStore.shared.refresh(folder)
