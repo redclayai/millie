@@ -224,6 +224,14 @@ typedef void (^MoriJavaScriptResultHandler)(id _Nullable result,
 /// site") with the given hosts. Applies to future requests.
 + (void)setAdBlockerAllowedHosts:(NSArray<NSString *> *)hosts;
 
+/// Replace the ad blocker's user custom blocklist (resolved from custom filter
+/// lists and the Strict-level built-in lists) with the given hosts. Applies to
+/// future requests, in addition to the bundled table.
++ (void)setAdBlockerCustomHosts:(NSArray<NSString *> *)hosts;
+
+/// Enable/disable Chromium HTTPS-Only mode across loaded profiles.
++ (void)setHttpsOnlyMode:(BOOL)enabled;
+
 /// Cancel an active Chromium-owned download by id.
 + (BOOL)cancelDownloadWithID:(uint32_t)downloadID;
 

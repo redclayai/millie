@@ -349,6 +349,24 @@ struct SettingsView: View {
                 }
             }
 
+            if settings.blockAds {
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker("", selection: $adBlock.level) {
+                        ForEach(AdBlockStore.AdLevel.allCases) { lvl in
+                            Text(lvl.label).tag(lvl)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    Text(adBlock.level.detail)
+                        .font(Typography.ui(Typography.label))
+                        .foregroundStyle(p.mutedForeground.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                    AdFilterListsEditor(adBlock: adBlock)
+                }
+                .padding(.leading, 2)
+            }
+
             Hairline().opacity(0.5)
 
             ToggleRow(isOn: $settings.safeBrowsingEnabled) {
@@ -357,6 +375,20 @@ struct SettingsView: View {
                         .font(Typography.ui(Typography.base))
                         .foregroundStyle(p.foreground.color)
                     Text("Warn before loading known phishing or malware sites, using Millie's offline blocklist. No browsing data leaves your device.")
+                        .font(Typography.ui(Typography.label))
+                        .foregroundStyle(p.mutedForeground.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Hairline().opacity(0.5)
+
+            ToggleRow(isOn: $settings.httpsOnly) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Always use HTTPS")
+                        .font(Typography.ui(Typography.base))
+                        .foregroundStyle(p.foreground.color)
+                    Text("Upgrade sites to a secure connection and warn before loading anything over plain http.")
                         .font(Typography.ui(Typography.label))
                         .foregroundStyle(p.mutedForeground.color)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1088,6 +1120,61 @@ private struct SettingTextField: View {
                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .strokeBorder(p.border.color.opacity(0.6), lineWidth: 1)
             )
+    }
+}
+
+/// Manage and add custom ad-block filter-list URLs (privacy pack). Mirrors the
+/// Air Traffic Control add/remove row pattern.
+private struct AdFilterListsEditor: View {
+    @ObservedObject var adBlock: AdBlockStore
+    @Environment(\.palette) private var p
+    @State private var newURL = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !adBlock.customListURLs.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(adBlock.customListURLs, id: \.self) { url in
+                        HStack(spacing: 8) {
+                            Icon(name: "list.bullet.rectangle", size: 12)
+                                .foregroundStyle(p.mutedForeground.color)
+                            Text(url)
+                                .font(Typography.ui(Typography.label))
+                                .foregroundStyle(p.foreground.color)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 8)
+                            Button {
+                                adBlock.removeCustomList(url)
+                            } label: {
+                                Icon(name: "xmark", size: 10)
+                                    .foregroundStyle(p.mutedForeground.color)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove this list")
+                        }
+                        .padding(.vertical, 6)
+                        if url != adBlock.customListURLs.last {
+                            Hairline().opacity(0.5)
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                SettingTextField(text: $newURL, placeholder: "https://…filter list URL")
+                Button("Add") {
+                    adBlock.addCustomList(newURL)
+                    newURL = ""
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(newURL.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            Text("Add hosts-format or filter-list URLs. Millie fetches them in the background and blocks the hosts they name.")
+                .font(Typography.ui(Typography.label))
+                .foregroundStyle(p.mutedForeground.color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

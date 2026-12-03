@@ -387,6 +387,15 @@ final class BrowserStore: ObservableObject {
             // Bring up the "bring your own agent" MCP server if the user enabled
             // it (loopback-only, token-gated, off by default).
             MillieAgentServer.shared.attach(store: self)
+            // Re-assert HTTPS-Only across profiles loaded at startup (didSet
+            // doesn't fire during settings init; the Chromium pref persists per
+            // profile, but a freshly loaded Space profile needs it applied).
+            if self.settings.httpsOnly {
+                MoriBrowserView.setHttpsOnlyMode(true)
+            }
+            // Resolve the ad-block level + custom filter lists and push the
+            // combined custom host set to the engine (off-main fetch inside).
+            AdBlockStore.shared.refreshCustomBlocklist()
         }
     }
 

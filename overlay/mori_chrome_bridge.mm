@@ -3267,6 +3267,39 @@ static NSString* MoriMediaCommandScript(NSString* action, double value) {
   mori::SetAdBlockAllowedHosts(std::move(list));
 }
 
++ (void)setAdBlockerCustomHosts:(NSArray<NSString*>*)hosts {
+  std::vector<std::string> list;
+  list.reserve(hosts.count);
+  for (NSString* host in hosts) {
+    const char* utf8 = host.UTF8String;
+    if (utf8 && *utf8) {
+      list.emplace_back(utf8);
+    }
+  }
+  mori::SetAdBlockCustomBlockedHosts(std::move(list));
+}
+
++ (void)setHttpsOnlyMode:(BOOL)enabled {
+  // HTTPS-Only mode is a per-profile pref; apply to every loaded profile since
+  // each Space has its own isolated profile. A Space profile loaded later will
+  // pick up the persisted pref once it is set the next time this toggles.
+  // Literal key ("https_only_mode_enabled" == prefs::kHttpsOnlyModeEnabled) to
+  // stay robust across Chromium versions without the pref_names symbol.
+  auto apply = [enabled](Profile* p) {
+    if (p) {
+      p->GetPrefs()->SetBoolean("https_only_mode_enabled", enabled ? true : false);
+    }
+  };
+  if (g_mori_browser) {
+    apply(g_mori_browser->GetProfile());
+  }
+  if (ProfileManager* pm = g_browser_process->profile_manager()) {
+    for (Profile* p : pm->GetLoadedProfiles()) {
+      apply(p);
+    }
+  }
+}
+
 + (BOOL)cancelDownloadWithID:(uint32_t)downloadID {
   content::DownloadManager* manager = mori::MoriDownloadManager();
   if (!manager) {

@@ -78,6 +78,16 @@ final class BrowserSettings: ObservableObject {
         didSet { defaults.set(safeBrowsingEnabled, forKey: Key.safeBrowsing) }
     }
 
+    /// HTTPS-Only mode (Chromium `https_only_mode_enabled`): upgrade navigations
+    /// to HTTPS and warn before falling back to http. Applied across profiles
+    /// via the bridge; the Chromium pref persists per profile once set.
+    @Published var httpsOnly: Bool {
+        didSet {
+            defaults.set(httpsOnly, forKey: Key.httpsOnly)
+            MoriBrowserView.setHttpsOnlyMode(httpsOnly)
+        }
+    }
+
     /// "Super Copy" (Arc parity): when copying a page/link, strip tracking query
     /// params (`utm_*`, click IDs, share tokens) so the copied URL is clean.
     @Published var superCopyStripsTracking: Bool {
@@ -329,6 +339,7 @@ final class BrowserSettings: ObservableObject {
         static let customEngine = "mori.customSearchTemplate"
         static let blockAds = "mori.blockAds"
         static let safeBrowsing = "mori.safeBrowsing"
+        static let httpsOnly = "mori.httpsOnly"
         static let superCopyStripsTracking = "mori.superCopyStripsTracking"
         static let autoDevToolsOnLocalhost = "mori.autoDevToolsOnLocalhost"
         static let previewOnHover = "mori.previewOnHover"
@@ -380,6 +391,7 @@ final class BrowserSettings: ObservableObject {
         onlineSearchSuggestions = defaults.object(forKey: Key.onlineSuggestions) as? Bool ?? false
         blockAds = defaults.object(forKey: Key.blockAds) as? Bool ?? true
         safeBrowsingEnabled = defaults.object(forKey: Key.safeBrowsing) as? Bool ?? true
+        httpsOnly = defaults.object(forKey: Key.httpsOnly) as? Bool ?? false
         superCopyStripsTracking = defaults.object(forKey: Key.superCopyStripsTracking) as? Bool ?? true
         autoDevToolsOnLocalhost = defaults.object(forKey: Key.autoDevToolsOnLocalhost) as? Bool ?? false
         previewOnHover = defaults.object(forKey: Key.previewOnHover) as? Bool ?? true
@@ -433,7 +445,7 @@ final class BrowserSettings: ObservableObject {
     /// and are never synced).
     static var syncedDefaultsKeys: [String] {
         [Key.homepage, Key.newTab, Key.engine, Key.customEngine, Key.blockAds,
-         Key.safeBrowsing, Key.superCopyStripsTracking, Key.autoDevToolsOnLocalhost,
+         Key.safeBrowsing, Key.httpsOnly, Key.superCopyStripsTracking, Key.autoDevToolsOnLocalhost,
          Key.previewOnHover, Key.aiIntegrationEnabled, Key.sharesPageWithAI,
          Key.theme, Key.sidebarOnLaunch, Key.sidebarPosition, Key.sidebarWidth,
          Key.gradientTheme, Key.autoPiP, Key.autoSleepMinutes, Key.splitRatio,
@@ -454,6 +466,7 @@ final class BrowserSettings: ObservableObject {
         if let v = d.string(forKey: Key.customEngine) { set(\.customSearchTemplate, v) }
         if let v = d.object(forKey: Key.blockAds) as? Bool { set(\.blockAds, v) }
         if let v = d.object(forKey: Key.safeBrowsing) as? Bool { set(\.safeBrowsingEnabled, v) }
+        if let v = d.object(forKey: Key.httpsOnly) as? Bool { set(\.httpsOnly, v) }
         if let v = d.object(forKey: Key.aiIntegrationEnabled) as? Bool { set(\.aiIntegrationEnabled, v) }
         if let v = d.object(forKey: Key.sharesPageWithAI) as? Bool { set(\.sharesPageWithAI, v) }
         set(\.theme, ThemePreference(rawValue: d.string(forKey: Key.theme) ?? "") ?? .system)

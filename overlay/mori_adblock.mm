@@ -158,6 +158,78 @@ void LoadAllowlistFromDefaultsLocked(AdAllowlist& allowlist) {
   allowlist.loaded = true;
 }
 
+// User-supplied extra blocklist (custom filter lists + Strict-level built-ins),
+// resolved to plain hosts by AdBlockStore.swift. Same lock discipline as the
+// allowlist; matched by host + parent-domain walk, like the bundled table.
+struct AdCustomBlocklist {
+  base::Lock lock;
+  std::set<std::string> hosts;
+  bool loaded = false;
+};
+
+AdCustomBlocklist& CustomBlocklist() {
+  static base::NoDestructor<AdCustomBlocklist> instance;
+  return *instance;
+}
+
+// Seeds the custom blocklist from the persisted defaults array the Swift store
+// writes (same lazy-fallback pattern as the allowlist). Caller holds the lock.
+void LoadCustomBlocklistFromDefaultsLocked(AdCustomBlocklist& list) {
+  @autoreleasepool {
+    NSArray* saved = [[NSUserDefaults standardUserDefaults]
+        arrayForKey:@"mori.adblockCustomHosts"];
+    for (id entry in saved) {
+      if (![entry isKindOfClass:[NSString class]]) {
+        continue;
+      }
+      const char* utf8 = [(NSString*)entry UTF8String];
+      if (utf8 && *utf8) {
+        list.hosts.insert(NormalizeHost(utf8));
+      }
+    }
+  }
+  list.loaded = true;
+}
+
+// True when `host` or any parent domain (down to the two-label root) is on the
+// user custom blocklist. Takes the lock once and walks internally.
+bool CustomBlocklistContains(const std::string& host) {
+  AdCustomBlocklist& list = CustomBlocklist();
+  base::AutoLock scoped(list.lock);
+  if (!list.loaded) {
+    LoadCustomBlocklistFromDefaultsLocked(list);
+  }
+  if (list.hosts.empty()) {
+    return false;
+  }
+  std::string_view h(host);
+  for (;;) {
+    if (list.hosts.count(std::string(h)) > 0) {
+      return true;
+    }
+    size_t dot = h.find('.');
+    if (dot == std::string_view::npos) {
+      break;
+    }
+    std::string_view rest = h.substr(dot + 1);
+    if (rest.find('.') == std::string_view::npos) {
+      break;  // fewer than two labels remain
+    }
+    h = rest;
+  }
+  return false;
+}
+
+// Cheap presence check for the proxy-install guard (loads from defaults once).
+bool CustomBlocklistNonEmpty() {
+  AdCustomBlocklist& list = CustomBlocklist();
+  base::AutoLock scoped(list.lock);
+  if (!list.loaded) {
+    LoadCustomBlocklistFromDefaultsLocked(list);
+  }
+  return !list.hosts.empty();
+}
+
 void PostBlockedNotification() {
   if (g_notify_pending.exchange(true, std::memory_order_relaxed)) {
     return;  // a post is already queued; this block folds into it.
@@ -306,6 +378,20 @@ void SetAdBlockAllowedHosts(std::vector<std::string> hosts) {
   NSLog(@"MILLIE_ADBLOCK allowlist n=%zu", allowlist.hosts.size());
 }
 
+void SetAdBlockCustomBlockedHosts(std::vector<std::string> hosts) {
+  AdCustomBlocklist& list = CustomBlocklist();
+  base::AutoLock scoped(list.lock);
+  list.hosts.clear();
+  for (const std::string& host : hosts) {
+    std::string normalized = NormalizeHost(host);
+    if (!normalized.empty()) {
+      list.hosts.insert(std::move(normalized));
+    }
+  }
+  list.loaded = true;
+  NSLog(@"MILLIE_ADBLOCK custom blocklist n=%zu", list.hosts.size());
+}
+
 bool AdBlockFirstPartyAllowed(const std::string& first_party_host) {
   if (first_party_host.empty()) {
     return false;
@@ -322,29 +408,30 @@ bool AdBlockShouldBlock(const GURL& url) {
   if (!url.SchemeIsHTTPOrHTTPS()) {
     return false;
   }
-  const AdHostSet& set = AdHostSet::Get();
-  if (!set.loaded()) {
-    return false;
-  }
   std::string host = NormalizeHost(url.host());
   // Walk the host and its parent domains down to the two-label root:
   // ads.track.evil.com → ads.track.evil.com, track.evil.com, evil.com.
-  std::string_view h(host);
-  for (;;) {
-    if (set.Contains(HostHash(h))) {
-      return true;
+  const AdHostSet& set = AdHostSet::Get();
+  if (set.loaded()) {
+    std::string_view h(host);
+    for (;;) {
+      if (set.Contains(HostHash(h))) {
+        return true;
+      }
+      size_t dot = h.find('.');
+      if (dot == std::string_view::npos) {
+        break;
+      }
+      std::string_view rest = h.substr(dot + 1);
+      if (rest.find('.') == std::string_view::npos) {
+        break;  // fewer than two labels remain
+      }
+      h = rest;
     }
-    size_t dot = h.find('.');
-    if (dot == std::string_view::npos) {
-      break;
-    }
-    std::string_view rest = h.substr(dot + 1);
-    if (rest.find('.') == std::string_view::npos) {
-      break;  // fewer than two labels remain
-    }
-    h = rest;
   }
-  return false;
+  // Fall through to the user custom blocklist (its own parent-domain walk), so
+  // custom lists block even if the bundled table failed to load.
+  return CustomBlocklistContains(host);
 }
 
 void MaybeProxyAdblock(network::URLLoaderFactoryBuilder& factory_builder,
@@ -353,8 +440,8 @@ void MaybeProxyAdblock(network::URLLoaderFactoryBuilder& factory_builder,
   if (!is_subresource || !AdBlockEnabled()) {
     return;
   }
-  if (!AdHostSet::Get().loaded()) {
-    return;  // list failed to load — don't interpose a useless proxy.
+  if (!AdHostSet::Get().loaded() && !CustomBlocklistNonEmpty()) {
+    return;  // nothing to match against — don't interpose a useless proxy.
   }
   // Install even for allowlisted sites: the allowlist is consulted per-request
   // so removing a site from it takes effect on reload without waiting for a

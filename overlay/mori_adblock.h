@@ -51,6 +51,14 @@ void SetAdBlockAllowedHosts(std::vector<std::string> hosts);
 // True when the request's first-party (top-frame) host is on the allowlist.
 bool AdBlockFirstPartyAllowed(const std::string& first_party_host);
 
+// User-supplied extra blocked hosts, resolved from custom filter-list URLs
+// (and, at the "Strict" level, Millie's built-in extra lists) by
+// AdBlockStore.swift and pushed via +[MoriBrowserView setAdBlockerCustomHosts:].
+// These are plain normalized hosts (no hashing) matched by host + parent-domain
+// walk, in addition to the bundled table. Until the Swift side pushes, the first
+// lookup falls back to the persisted `mori.adblockCustomHosts` defaults array.
+void SetAdBlockCustomBlockedHosts(std::vector<std::string> hosts);
+
 // Inserts the ad-block proxying URLLoaderFactory into `factory_builder` when ad
 // blocking is enabled and this is a subresource factory. No-op otherwise.
 // `first_party_host` is the top-frame origin's host (from the IsolationInfo),
