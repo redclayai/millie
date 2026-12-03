@@ -540,22 +540,161 @@ private struct PinnedTile: View {
     }
 }
 
-/// The sidebar hover-preview popover: a live glance of a pinned site.
+/// The sidebar hover-preview popover: a live glance of a pinned site, with an
+/// optional typed header card for a few known hosts (best-effort, see below).
 private struct PinnedPreviewCard: View {
     @ObservedObject var store: BrowserStore
     @Environment(\.palette) private var p
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             if let tab = store.previewTab {
-                PeekWebHost(tab: tab, cornerRadius: Radius.md)
-            } else {
-                ProgressView().controlSize(.small)
+                FavoriteInfoHeader(tab: tab)
+            }
+            Group {
+                if let tab = store.previewTab {
+                    PeekWebHost(tab: tab, cornerRadius: Radius.md)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .frame(width: 420, height: 520)
+        }
+        .background(p.card.color)
+    }
+}
+
+/// Typed info for known hosts. BEST-EFFORT: scrapes the page via the preview
+/// tab's `evaluateJavaScript` (the selectors/DOM are Google's and may change).
+/// Anything that fails or returns nothing yields no card; the plain live
+/// preview below is never affected.
+private enum FavoriteInfo {
+    case gmail(unread: Int)
+    case calendar(events: [String])
+
+    var icon: String {
+        switch self {
+        case .gmail: return "envelope"
+        case .calendar: return "calendar"
+        }
+    }
+
+    var lines: [String] {
+        switch self {
+        case .gmail(let n): return [n == 0 ? "Inbox zero" : "\(n) unread"]
+        case .calendar(let ev): return ev
+        }
+    }
+
+    enum Host { case gmail, calendar }
+
+    static func host(of urlString: String) -> Host? {
+        switch URL(string: urlString)?.host?.lowercased() {
+        case "mail.google.com": return .gmail
+        case "calendar.google.com": return .calendar
+        default: return nil
+        }
+    }
+
+    // Both snippets return a JSON string (or "" when nothing is found).
+    // Gmail: unread count from the Inbox nav link's aria-label ("Inbox 12 unread")
+    // or the tab title ("Inbox (12) - ...").
+    static let gmailScript = """
+    (function(){
+      try {
+        var a = document.querySelector('a[aria-label^="Inbox"]');
+        var t = (a && a.getAttribute('aria-label')) || document.title || '';
+        var m = t.match(/(\\d[\\d,]*)\\s*unread/i) || t.match(/Inbox\\s*\\((\\d[\\d,]*)\\)/i);
+        if (!m && /^\\s*Inbox\\b/.test(t)) return JSON.stringify({unread: 0});
+        if (!m) return '';
+        return JSON.stringify({unread: parseInt(m[1].replace(/,/g,''), 10)});
+      } catch (e) { return ''; }
+    })()
+    """
+
+    // Calendar: first two event chips on the visible view (document order),
+    // innerText flattened to one line ("Standup · 10 – 10:30am").
+    static let calendarScript = """
+    (function(){
+      try {
+        var chips = document.querySelectorAll('[data-eventchip]');
+        var out = [];
+        for (var i = 0; i < chips.length && out.length < 2; i++) {
+          var t = (chips[i].innerText || '').replace(/\\s*\\n+\\s*/g, ' · ').trim();
+          if (t) out.push(t.slice(0, 90));
+        }
+        return out.length ? JSON.stringify({events: out}) : '';
+      } catch (e) { return ''; }
+    })()
+    """
+
+    static func parse(_ raw: String, host: Host) -> FavoriteInfo? {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        switch host {
+        case .gmail:
+            guard let n = obj["unread"] as? Int else { return nil }
+            return .gmail(unread: n)
+        case .calendar:
+            guard let ev = obj["events"] as? [String], !ev.isEmpty else { return nil }
+            return .calendar(events: ev)
+        }
+    }
+
+    /// Title-only fallback for Gmail ("Inbox (12) - you@gmail.com - Gmail").
+    static func gmailFromTitle(_ title: String) -> FavoriteInfo? {
+        guard let r = title.range(of: #"Inbox \((\d[\d,]*)\)"#, options: .regularExpression) else { return nil }
+        let digits = title[r].filter(\.isNumber)
+        return Int(digits).map { .gmail(unread: $0) }
+    }
+}
+
+private struct FavoriteInfoHeader: View {
+    @ObservedObject var tab: BrowserTab
+    @Environment(\.palette) private var p
+    @State private var info: FavoriteInfo?
+
+    private var host: FavoriteInfo.Host? { FavoriteInfo.host(of: tab.urlString) }
+
+    var body: some View {
+        Group {
+            if let info {
+                HStack(alignment: .top, spacing: 10) {
+                    Icon(name: info.icon, size: 16)
+                        .foregroundStyle(p.accent.color)
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(info.lines.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(Typography.ui(Typography.label, weight: .medium))
+                                .foregroundStyle(p.foreground.color)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(width: 420, alignment: .leading)
             }
         }
-        .frame(width: 420, height: 520)
-        .background(p.card.color)
+        // Re-run when the preview page finishes loading; poll a few times since
+        // these are SPAs that populate after the load event. Cancelled on teardown.
+        .task(id: "\(tab.urlString)|\(tab.isLoading)") {
+            guard let host, !tab.isLoading else { return }
+            let script = host == .gmail ? FavoriteInfo.gmailScript : FavoriteInfo.calendarScript
+            for attempt in 0..<6 {
+                try? await Task.sleep(nanoseconds: (attempt == 0 ? 1_200 : 2_000) * 1_000_000)
+                if Task.isCancelled { return }
+                let raw = (try? await tab.evaluateJavaScript(script)) as? String ?? ""
+                var found = FavoriteInfo.parse(raw, host: host)
+                if found == nil, host == .gmail { found = FavoriteInfo.gmailFromTitle(tab.title) }
+                if let found {
+                    info = found
+                    return
+                }
+            }
+        }
     }
 }
 
