@@ -678,13 +678,17 @@ private struct FavoriteInfoHeader: View {
                 .frame(width: 420, alignment: .leading)
             }
         }
-        // Re-run when the preview page finishes loading; poll a few times since
-        // these are SPAs that populate after the load event. Cancelled on teardown.
-        .task(id: "\(tab.urlString)|\(tab.isLoading)") {
-            guard let host, !tab.isLoading else { return }
+        // Poll a few times as the page populates. Keyed on the URL only — NOT on
+        // isLoading: Gmail/Calendar are SPAs whose isLoading flag keeps toggling
+        // (long-poll/live connections), which would otherwise restart and cancel
+        // this task before it ever resolves. The retry loop below already
+        // tolerates a page that is still finishing its first paint. Cancelled on
+        // teardown. The live preview underneath is never affected either way.
+        .task(id: tab.urlString) {
+            guard let host else { return }
             let script = host == .gmail ? FavoriteInfo.gmailScript : FavoriteInfo.calendarScript
-            for attempt in 0..<6 {
-                try? await Task.sleep(nanoseconds: (attempt == 0 ? 1_200 : 2_000) * 1_000_000)
+            for attempt in 0..<8 {
+                try? await Task.sleep(nanoseconds: (attempt == 0 ? 1_200 : 1_500) * 1_000_000)
                 if Task.isCancelled { return }
                 let raw = (try? await tab.evaluateJavaScript(script)) as? String ?? ""
                 var found = FavoriteInfo.parse(raw, host: host)
