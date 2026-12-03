@@ -236,6 +236,13 @@ struct RootView: View {
                     .clipShape(RoundedRectangle(cornerRadius: Radius.window, style: .continuous))
             }
 
+            // Shared Collections (editor or read-only recipient preview), also a
+            // full page over the web card.
+            if let overlay = store.collectionsOverlay {
+                CollectionsCanvas(store: store, overlay: overlay)
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.window, style: .continuous))
+            }
+
             // While the sidebar is being resized the CEF view is frozen (see
             // WebContainerView); cover it with the plain card surface so the
             // user sees a clean, smoothly-resizing card instead of the static,

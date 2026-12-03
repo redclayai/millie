@@ -480,6 +480,12 @@ enum MoriCommands {
                          isEnabled: { store, _ in store.activeEaselID != nil }) {
                 $0.activeEaselID = nil
             },
+            MoriShortcut("dismissCollections",
+                         modifiers: [],
+                         key: "escape",
+                         isEnabled: { store, _ in store.collectionsOverlay != nil }) {
+                $0.collectionsOverlay = nil
+            },
             MoriShortcut("dismissContextCreation",
                          modifiers: [],
                          key: "escape",

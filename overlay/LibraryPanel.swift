@@ -47,10 +47,12 @@ struct LibraryPanel: View {
     @ObservedObject private var bookmarks = BookmarkStore.shared
     @ObservedObject private var archive = ArchiveStore.shared
     @ObservedObject private var easels = EaselStore.shared
+    @ObservedObject private var collections = CollectionsStore.shared
     @Environment(\.palette) private var p
 
     enum Tab: String, CaseIterable {
-        case history = "History", bookmarks = "Bookmarks", archive = "Archive", easels = "Easels"
+        case history = "History", bookmarks = "Bookmarks", archive = "Archive",
+             easels = "Easels", collections = "Collections"
     }
     @State private var tab: Tab = .history
 
@@ -120,21 +122,26 @@ struct LibraryPanel: View {
 
     private var picker: some View {
         HStack(spacing: 4) {
-            ForEach(Tab.allCases, id: \.self) { t in
-                Button { tab = t } label: {
-                    Text(t.rawValue)
-                        .font(Typography.ui(Typography.base, weight: .medium))
-                        .foregroundStyle(tab == t ? p.primaryForeground.color : p.foreground.color.opacity(0.8))
-                        .padding(.horizontal, 12)
-                        .frame(height: 26)
-                        .background(
-                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                                .fill(tab == t ? p.primary.color : .clear)
-                        )
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(Tab.allCases, id: \.self) { t in
+                        Button { tab = t } label: {
+                            Text(t.rawValue)
+                                .font(Typography.ui(Typography.base, weight: .medium))
+                                .foregroundStyle(tab == t ? p.primaryForeground.color : p.foreground.color.opacity(0.8))
+                                .padding(.horizontal, 10)
+                                .frame(height: 26)
+                                .background(
+                                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                                        .fill(tab == t ? p.primary.color : .clear)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                    }
                 }
-                .buttonStyle(.plain)
             }
-            Spacer()
+            Spacer(minLength: 4)
             if tab == .history && !profileHistory.isEmpty {
                 Button { history.clear(profileKey: store.activeProfileKey) } label: {
                     Text("Clear")
@@ -226,6 +233,59 @@ struct LibraryPanel: View {
                 }
                 .padding(8)
             }
+        case .collections:
+            if !collections.isAvailable {
+                emptyState("person.2", "Sign in to Millie sync to create shareable collections")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 1) {
+                        Button {
+                            Task {
+                                if let id = await collections.create(name: "New Collection") {
+                                    openCollection(id)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Icon(name: "plus", size: 15)
+                                Text("New Collection")
+                                    .font(Typography.ui(Typography.base, weight: .medium))
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(p.foreground.color)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if collections.collections.isEmpty {
+                            Text("No collections yet")
+                                .font(Typography.ui(Typography.small))
+                                .foregroundStyle(p.mutedForeground.color)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                        }
+                        ForEach(collections.collections) { c in
+                            CollectionRow(collection: c, itemCount: collections.items(for: c.id).count) {
+                                openCollection(c.id)
+                            }
+                            .contextMenu {
+                                Button(c.is_public ? "Stop sharing" : "Share…") {
+                                    Task { await collections.setShared(c.id, !c.is_public) }
+                                }
+                                if c.is_public {
+                                    Button("Copy link") { copyLink(c.id) }
+                                }
+                                Button("Delete", role: .destructive) {
+                                    Task { await collections.delete(c.id) }
+                                }
+                            }
+                        }
+                    }
+                    .padding(8)
+                }
+                .task { await collections.load() }
+            }
         case .archive:
             if archive.tabs.isEmpty {
                 emptyState("archivebox", "No archived tabs")
@@ -267,6 +327,18 @@ struct LibraryPanel: View {
     private func openEasel(_ id: UUID) {
         store.activeEaselID = id
         isOpen = false
+    }
+
+    private func openCollection(_ id: UUID) {
+        store.openCollectionEditor(id)
+        isOpen = false
+    }
+
+    private func copyLink(_ id: UUID) {
+        guard let url = collections.shareURL(for: id) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        ToastCenter.shared.show("Share link copied", icon: "link", style: .info)
     }
 
     private func open(_ url: String) {
