@@ -67,6 +67,8 @@ final class BrowserStore: ObservableObject {
     /// they never appear in the sidebar or the maintenance passes.
     private var panelTabs: [WebPanel.ID: BrowserTab] = [:]
     @Published var settingsVisible: Bool = false
+    /// The Easel shown full-page over the web card, if any.
+    @Published var activeEaselID: UUID? = nil
     /// True while a page's <video> is in exclusive-access (element) fullscreen.
     /// The web card drops its rounded-corner mask + border when set so macOS can
     /// promote the video to a hardware overlay plane (smooth 4K fullscreen).
@@ -418,7 +420,7 @@ final class BrowserStore: ObservableObject {
     /// True while a full-window overlay is up that the floating web-panel child
     /// window would otherwise cover — the child window hides itself then.
     var panelOverlayObscured: Bool {
-        launcherVisible || settingsVisible || shortcutsHelpVisible ||
+        launcherVisible || settingsVisible || activeEaselID != nil || shortcutsHelpVisible ||
             contextCreationVisible || aiPanelVisible || peekTab != nil ||
             captureMode || zapModeActive || welcomeVisible
     }
@@ -431,6 +433,7 @@ final class BrowserStore: ObservableObject {
         // unfocused: ⌘C did nothing and right-click couldn't target it.)
         !launcherVisible &&
             !settingsVisible &&
+            activeEaselID == nil &&
             !findBarVisible &&
             !contextCreationVisible &&
             folderIDPendingRename == nil
@@ -991,6 +994,7 @@ final class BrowserStore: ObservableObject {
         // Switching to a tab leaves the settings page — it covers the web card,
         // so it would otherwise stay parked over the newly selected tab.
         if settingsVisible { settingsVisible = false }
+        if activeEaselID != nil { activeEaselID = nil }
         // Selecting a tab that lives in another context (launcher jump,
         // extension activation) brings its context along, Arc-style.
         if let owner = contexts.firstIndex(where: { $0.tabIDs.contains(id) }),
@@ -1627,6 +1631,7 @@ final class BrowserStore: ObservableObject {
         // Loading a URL into the current tab means the user wants the page, not
         // the settings page that's covering it.
         if settingsVisible { settingsVisible = false }
+        if activeEaselID != nil { activeEaselID = nil }
         let resolved = MoriURLRewriter.rewrite(
             URLInterpreter.resolve(input, settings: settings))
         selectedTab?.load(resolved)

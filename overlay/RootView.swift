@@ -230,6 +230,12 @@ struct RootView: View {
                     .clipShape(RoundedRectangle(cornerRadius: Radius.window, style: .continuous))
             }
 
+            // An Easel (infinite canvas) is likewise a full page in the card.
+            if let easelID = store.activeEaselID {
+                EaselCanvas(store: store, easelID: easelID)
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.window, style: .continuous))
+            }
+
             // While the sidebar is being resized the CEF view is frozen (see
             // WebContainerView); cover it with the plain card surface so the
             // user sees a clean, smoothly-resizing card instead of the static,

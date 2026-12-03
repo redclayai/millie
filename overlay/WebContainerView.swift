@@ -33,7 +33,7 @@ struct WebContainerView: NSViewRepresentable {
         // Settings renders as a full page over the web card, so hide Chromium
         // while it is up. The launcher is hosted in an AppKit overlay above the
         // web view and should leave the current page visible behind its scrim.
-        MoriBrowserView.setWebContentSuppressed(store.settingsVisible)
+        MoriBrowserView.setWebContentSuppressed(store.settingsVisible || store.activeEaselID != nil)
 
         // Make sure the selected tab is realized.
         store.selectedTab?.realize()
