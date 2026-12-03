@@ -409,7 +409,7 @@
  import("//build/config/buildflags_paint_preview.gni")
  import("//build/config/chrome_build.gni")
  import("//build/config/compiler/compiler.gni")
-@@ -2538,3 +2539,117 @@
+@@ -2538,3 +2539,118 @@
      ]
    }
  }
@@ -434,6 +434,7 @@
 +      "mori/BrowseForMe.swift",
 +      "mori/BrowserAutomation.swift",
 +      "mori/BrowserContext.swift",
++      "mori/BrowserEngineView.swift",
 +      "mori/BrowserImporter.swift",
 +      "mori/BrowserSettings.swift",
 +      "mori/BrowserStore+DragDrop.swift",
