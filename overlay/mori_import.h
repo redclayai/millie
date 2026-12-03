@@ -24,7 +24,13 @@ NS_ASSUME_NONNULL_BEGIN
 ///   dataDir   (NSString)  the User Data directory holding the profiles
 ///   profiles  (NSArray<NSDictionary*>) each {dir (NSString), name (NSString)}
 /// Only browsers with an existing User Data dir and at least one profile are
-/// returned, sorted by name.
+/// returned, sorted by name. Also includes Firefox (id "firefox", dataDir =
+/// Firefox/Profiles, profile dir = "<id>.<name>") and Safari (id "safari",
+/// dataDir = ~/Library, profile dir "Safari"); for these only bookmarks +
+/// history are importable. Safari may carry "limited" (NSNumber BOOL) and
+/// "note" (NSString) when ~/Library/Safari is unreadable (no Full Disk Access).
+/// readBookmarks/readHistory sniff the profile dir (places.sqlite = Firefox,
+/// Bookmarks.plist/History.db = Safari) and return the same shapes.
 + (NSArray<NSDictionary*>*)detectBrowsers NS_SWIFT_NAME(detectBrowsers());
 
 /// Read up to `limit` most-recent history entries from a source profile.
