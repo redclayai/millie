@@ -30,12 +30,28 @@ private struct LiveFolderCard: View {
     @State private var name = ""
     @State private var kind: LiveFolderSource.Kind = .rss
     @State private var target = ""
+    @State private var token = ""
+    @State private var account = ""
     @FocusState private var targetFocused: Bool
 
     private var trimmedTarget: String {
         target.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    private var canAdd: Bool { !trimmedTarget.isEmpty }
+    private var trimmedToken: String { token.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedAccount: String { account.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canAdd: Bool {
+        !trimmedTarget.isEmpty
+            && (!kind.needsToken || !trimmedToken.isEmpty)
+            && (!kind.needsAccount || !trimmedAccount.isEmpty)
+    }
+    private var targetLabel: String {
+        switch kind {
+        case .rss: return "Feed URL"
+        case .githubPRs, .githubIssues: return "Repository"
+        case .gitlabMRs: return "Project"
+        case .jiraIssues: return "Site | JQL"
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -77,7 +93,7 @@ private struct LiveFolderCard: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("A live folder keeps its links in sync with an outside source — an RSS feed, or a GitHub repo's open pull requests or issues.")
+            Text("A live folder keeps its links in sync with an outside source — an RSS feed, a GitHub repo's open pull requests or issues, GitLab merge requests, or Jira issues (GitLab and Jira need an API token).")
                 .font(Typography.ui(Typography.label))
                 .foregroundStyle(p.mutedForeground.color)
                 .fixedSize(horizontal: false, vertical: true)
@@ -102,10 +118,25 @@ private struct LiveFolderCard: View {
                 .fixedSize()
             }
 
-            field(kind == .rss ? "Feed URL" : "Repository") {
+            field(targetLabel) {
                 textField(kind.placeholder, text: $target)
                     .focused($targetFocused)
                     .onSubmit(add)
+            }
+
+            if kind.needsAccount {
+                field("Email") {
+                    textField("you@example.com", text: $account)
+                        .onSubmit(add)
+                }
+            }
+
+            if kind.needsToken {
+                field("API token") {
+                    secureField(kind == .gitlabMRs ? "GitLab personal access token" : "Jira API token",
+                                text: $token)
+                        .onSubmit(add)
+                }
             }
 
             field("Name") {
@@ -138,7 +169,10 @@ private struct LiveFolderCard: View {
 
     private func add() {
         guard canAdd else { return }
-        let source = LiveFolderSource(kind: kind, target: trimmedTarget)
+        // Credentials are kept only for kinds that need them; RSS/GitHub stay anonymous.
+        let source = LiveFolderSource(kind: kind, target: trimmedTarget,
+                                      token: kind.needsToken ? trimmedToken : nil,
+                                      account: kind.needsAccount ? trimmedAccount : nil)
         let folderName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = folderName.isEmpty ? defaultName(for: source) : folderName
         store.addLiveFolder(name: finalName, source: source)
@@ -154,6 +188,12 @@ private struct LiveFolderCard: View {
             return "\(repoName(trimmedTarget)) · PRs"
         case .githubIssues:
             return "\(repoName(trimmedTarget)) · Issues"
+        case .gitlabMRs:
+            return "\(repoName(trimmedTarget)) · MRs"
+        case .jiraIssues:
+            let site = trimmedTarget.split(separator: "|").first
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+            return site.isEmpty ? "Jira" : "\(site.replacingOccurrences(of: "https://", with: "")) · Jira"
         }
     }
 
@@ -174,6 +214,18 @@ private struct LiveFolderCard: View {
             content()
             Spacer(minLength: 0)
         }
+    }
+
+    private func secureField(_ placeholder: String, text: Binding<String>) -> some View {
+        SecureField(placeholder, text: text)
+            .textFieldStyle(.plain)
+            .font(Typography.ui(Typography.base))
+            .foregroundStyle(p.foreground.color)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: Radius.md).fill(p.input.color))
+            .overlay(RoundedRectangle(cornerRadius: Radius.md)
+                .strokeBorder(p.border.color.opacity(Stroke.border), lineWidth: 1))
+            .frame(maxWidth: 320)
     }
 
     private func textField(_ placeholder: String, text: Binding<String>) -> some View {
