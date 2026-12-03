@@ -179,12 +179,20 @@ private struct ImportCard: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         fieldLabel("What to import")
-                        ForEach(ImportDataType.allCases) { type in
+                        ForEach(importer.selectedBrowser?.supportedTypes
+                                    ?? ImportDataType.allCases) { type in
                             typeRow(type)
                         }
                     }
 
-                    if importer.selectedTypes.contains(where: { $0.isEncrypted }) {
+                    if let note = importer.selectedBrowser?.note {
+                        Text(note)
+                            .font(Typography.ui(Typography.label))
+                            .foregroundStyle(p.mutedForeground.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if importer.effectiveTypes.contains(where: { $0.isEncrypted }) {
                         Text("Passwords, cookies, and payment methods are decrypted with the source browser's key — macOS may ask you to allow access to its Safe Storage once.")
                             .font(Typography.ui(Typography.label))
                             .foregroundStyle(p.mutedForeground.color)
@@ -342,6 +350,8 @@ private struct ImportCard: View {
         case "edge":     return "globe.americas"
         case "arc":      return "circle.hexagongrid.fill"
         case "vivaldi":  return "globe.europe.africa"
+        case "firefox":  return "flame"
+        case "safari":   return "safari"
         default:         return "globe"  // chrome, chromium, unknown
         }
     }

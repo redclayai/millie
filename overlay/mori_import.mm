@@ -399,6 +399,144 @@ void FlattenBookmarkNode(const base::DictValue& node, NSMutableArray* out) {
   }
 }
 
+// ---- Firefox / Safari (bookmarks + history only) ---------------------------
+
+// Firefox stores PRTime: microseconds since the Unix epoch.
+NSDate* NSDateFromPRTime(int64_t micros) {
+  return [NSDate dateWithTimeIntervalSince1970:static_cast<double>(micros) /
+                                               1000000.0];
+}
+
+// Safari stores CFAbsoluteTime: seconds since 2001-01-01 (Cocoa reference date).
+NSDate* NSDateFromCFAbsolute(double seconds) {
+  return [NSDate dateWithTimeIntervalSinceReferenceDate:seconds];
+}
+
+// Firefox: bookmarks (moz_bookmarks type=1 joined to moz_places) from
+// places.sqlite, appended as {url,title}.
+void ReadFirefoxBookmarks(const base::FilePath& profile_dir,
+                          NSMutableArray* out) {
+  base::FilePath tmp = CopyToTemp(profile_dir.Append("places.sqlite"));
+  if (tmp.empty()) {
+    return;
+  }
+  {
+    sql::Database db(kImportTag);
+    if (db.Open(tmp)) {
+      sql::Statement s(db.GetUniqueStatement(
+          "SELECT p.url, COALESCE(NULLIF(b.title, ''), NULLIF(p.title, ''), "
+          "p.url) FROM moz_bookmarks b JOIN moz_places p ON b.fk = p.id "
+          "WHERE b.type = 1 AND (p.url LIKE 'http://%' OR "
+          "p.url LIKE 'https://%')"));
+      while (s.is_valid() && s.Step()) {
+        [out addObject:@{
+          @"url" : base::SysUTF8ToNSString(s.ColumnString(0)),
+          @"title" : base::SysUTF8ToNSString(s.ColumnString(1)),
+        }];
+      }
+    }
+  }
+  base::DeleteFile(tmp);
+}
+
+// Firefox: history from moz_places, newest first.
+void ReadFirefoxHistory(const base::FilePath& profile_dir,
+                        NSInteger limit,
+                        NSMutableArray* out) {
+  base::FilePath tmp = CopyToTemp(profile_dir.Append("places.sqlite"));
+  if (tmp.empty()) {
+    return;
+  }
+  {
+    sql::Database db(kImportTag);
+    if (db.Open(tmp)) {
+      sql::Statement s(db.GetUniqueStatement(
+          "SELECT url, title, visit_count, last_visit_date FROM moz_places "
+          "WHERE hidden = 0 AND last_visit_date IS NOT NULL AND "
+          "(url LIKE 'http://%' OR url LIKE 'https://%') "
+          "ORDER BY last_visit_date DESC LIMIT ?"));
+      s.BindInt64(0, limit > 0 ? limit : 5000);
+      while (s.is_valid() && s.Step()) {
+        [out addObject:@{
+          @"url" : base::SysUTF8ToNSString(s.ColumnString(0)),
+          @"title" : base::SysUTF8ToNSString(s.ColumnString(1)),
+          @"visitCount" : @(s.ColumnInt(2)),
+          @"lastVisited" : NSDateFromPRTime(s.ColumnInt64(3)),
+        }];
+      }
+    }
+  }
+  base::DeleteFile(tmp);
+}
+
+// Safari: recursively flatten a Bookmarks.plist node into {url,title}.
+void FlattenSafariBookmarkNode(NSDictionary* node, NSMutableArray* out) {
+  NSString* type = [node[@"WebBookmarkType"] isKindOfClass:[NSString class]]
+                       ? node[@"WebBookmarkType"]
+                       : nil;
+  if ([type isEqualToString:@"WebBookmarkTypeLeaf"]) {
+    NSString* url = [node[@"URLString"] isKindOfClass:[NSString class]]
+                        ? node[@"URLString"]
+                        : nil;
+    if (url.length == 0) {
+      return;
+    }
+    NSDictionary* uri =
+        [node[@"URIDictionary"] isKindOfClass:[NSDictionary class]]
+            ? node[@"URIDictionary"]
+            : nil;
+    NSString* title =
+        [uri[@"title"] isKindOfClass:[NSString class]] ? uri[@"title"] : nil;
+    [out addObject:@{
+      @"url" : url,
+      @"title" : title.length > 0 ? title : url,
+    }];
+    return;
+  }
+  // Skip the Reading List (not bookmarks).
+  if ([node[@"Title"] isEqual:@"com.apple.ReadingList"]) {
+    return;
+  }
+  NSArray* children = [node[@"Children"] isKindOfClass:[NSArray class]]
+                          ? node[@"Children"]
+                          : nil;
+  for (id child in children) {
+    if ([child isKindOfClass:[NSDictionary class]]) {
+      FlattenSafariBookmarkNode(child, out);
+    }
+  }
+}
+
+// Safari: history from History.db (history_items + history_visits).
+void ReadSafariHistory(const base::FilePath& safari_dir,
+                       NSInteger limit,
+                       NSMutableArray* out) {
+  base::FilePath tmp = CopyToTemp(safari_dir.Append("History.db"));
+  if (tmp.empty()) {
+    return;
+  }
+  {
+    sql::Database db(kImportTag);
+    if (db.Open(tmp)) {
+      sql::Statement s(db.GetUniqueStatement(
+          "SELECT i.url, v.title, COUNT(*), MAX(v.visit_time) "
+          "FROM history_items i JOIN history_visits v ON v.history_item = i.id "
+          "WHERE i.url LIKE 'http://%' OR i.url LIKE 'https://%' "
+          "GROUP BY i.id ORDER BY MAX(v.visit_time) DESC LIMIT ?"));
+      s.BindInt64(0, limit > 0 ? limit : 5000);
+      while (s.is_valid() && s.Step()) {
+        [out addObject:@{
+          @"url" : base::SysUTF8ToNSString(s.ColumnString(0)),
+          @"title" : base::SysUTF8ToNSString(s.ColumnString(1)),
+          @"visitCount" : @(s.ColumnInt(2)),
+          @"lastVisited" : NSDateFromCFAbsolute(s.ColumnDouble(3)),
+        }];
+      }
+    }
+  }
+  base::DeleteFile(tmp);
+}
+
 }  // namespace
 
 @implementation MoriImport
@@ -454,6 +592,71 @@ void FlattenBookmarkNode(const base::DictValue& node, NSMutableArray* out) {
       @"profiles" : profiles,
     }];
   }
+  // Firefox: one "profile" per Profiles/<id>.<name> dir that has places.sqlite.
+  {
+    base::FilePath ff_dir =
+        app_support.AppendASCII("Firefox").AppendASCII("Profiles");
+    NSString* ff_path = base::SysUTF8ToNSString(ff_dir.value());
+    NSArray<NSString*>* entries = [[NSFileManager defaultManager]
+        contentsOfDirectoryAtPath:ff_path
+                            error:nil];
+    NSMutableArray* ff_profiles = [NSMutableArray array];
+    for (NSString* entry in entries) {
+      base::FilePath places = ff_dir.Append(base::SysNSStringToUTF8(entry))
+                                  .Append("places.sqlite");
+      if (!base::PathExists(places)) {
+        continue;
+      }
+      // "abcd1234.default-release" -> "default-release".
+      NSRange dot = [entry rangeOfString:@"."];
+      NSString* label = (dot.location != NSNotFound &&
+                         dot.location + 1 < entry.length)
+                            ? [entry substringFromIndex:dot.location + 1]
+                            : entry;
+      [ff_profiles addObject:@{@"dir" : entry, @"name" : label}];
+    }
+    if (ff_profiles.count > 0) {
+      [result addObject:@{
+        @"id" : @"firefox",
+        @"name" : @"Firefox",
+        @"dataDir" : ff_path,
+        @"profiles" : ff_profiles,
+      }];
+    }
+  }
+
+  // Safari: single profile at ~/Library/Safari. dataDir is ~/Library and the
+  // profile dir is "Safari" so readers can do dataDir/profileDir like the rest.
+  // The dir's contents are TCC-protected: without Full Disk Access it can't be
+  // listed, so flag that via "limited"/"note" (still returned so the UI can
+  // explain instead of silently hiding Safari).
+  {
+    base::FilePath library = app_support.DirName();
+    base::FilePath safari_dir = library.AppendASCII("Safari");
+    NSString* safari_path = base::SysUTF8ToNSString(safari_dir.value());
+    BOOL is_dir = NO;
+    if ([[NSFileManager defaultManager] fileExistsAtPath:safari_path
+                                             isDirectory:&is_dir] &&
+        is_dir) {
+      BOOL readable = [[NSFileManager defaultManager]
+                          contentsOfDirectoryAtPath:safari_path
+                                              error:nil] != nil;
+      NSMutableDictionary* entry = [@{
+        @"id" : @"safari",
+        @"name" : @"Safari",
+        @"dataDir" : base::SysUTF8ToNSString(library.value()),
+        @"profiles" : @[ @{@"dir" : @"Safari", @"name" : @"Default"} ],
+      } mutableCopy];
+      if (!readable) {
+        entry[@"limited"] = @YES;
+        entry[@"note"] =
+            @"Safari's data is protected by macOS. Grant Millie Full Disk "
+            @"Access in System Settings > Privacy & Security, then relaunch "
+            @"Millie, to import Safari bookmarks and history.";
+      }
+      [result addObject:entry];
+    }
+  }
   [result sortUsingComparator:^NSComparisonResult(NSDictionary* a,
                                                   NSDictionary* b) {
     return [a[@"name"] compare:b[@"name"]];
@@ -466,6 +669,16 @@ void FlattenBookmarkNode(const base::DictValue& node, NSMutableArray* out) {
                                            limit:(NSInteger)limit {
   base::FilePath dir = base::FilePath(base::SysNSStringToUTF8(dataDir))
                            .Append(base::SysNSStringToUTF8(profileDir));
+  if (base::PathExists(dir.Append("places.sqlite"))) {  // Firefox
+    NSMutableArray* ff = [NSMutableArray array];
+    ReadFirefoxHistory(dir, limit, ff);
+    return ff;
+  }
+  if (base::PathExists(dir.Append("History.db"))) {  // Safari
+    NSMutableArray* sf = [NSMutableArray array];
+    ReadSafariHistory(dir, limit, sf);
+    return sf;
+  }
   base::FilePath tmp = CopyToTemp(dir.Append("History"));
   if (tmp.empty()) {
     return @[];
@@ -496,6 +709,21 @@ void FlattenBookmarkNode(const base::DictValue& node, NSMutableArray* out) {
                                         profileDir:(NSString*)profileDir {
   base::FilePath dir = base::FilePath(base::SysNSStringToUTF8(dataDir))
                            .Append(base::SysNSStringToUTF8(profileDir));
+  if (base::PathExists(dir.Append("places.sqlite"))) {  // Firefox
+    NSMutableArray* ff = [NSMutableArray array];
+    ReadFirefoxBookmarks(dir, ff);
+    return ff;
+  }
+  if (base::PathExists(dir.Append("Bookmarks.plist"))) {  // Safari
+    NSDictionary* plist_root = [NSDictionary
+        dictionaryWithContentsOfFile:base::SysUTF8ToNSString(
+                                         dir.Append("Bookmarks.plist").value())];
+    NSMutableArray* sf = [NSMutableArray array];
+    if (plist_root) {
+      FlattenSafariBookmarkNode(plist_root, sf);
+    }
+    return sf;
+  }
   std::string json;
   if (!base::ReadFileToString(dir.Append("Bookmarks"), &json)) {
     return @[];

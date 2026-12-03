@@ -46,6 +46,16 @@ struct DetectedBrowser: Identifiable {
     let name: String      // "Google Chrome"
     let dataDir: String
     let profiles: [Profile]
+    /// Non-nil when the source is readable only with extra setup (Safari
+    /// without Full Disk Access); shown under the data-type list.
+    var note: String? = nil
+
+    /// Firefox and Safari: bookmarks + history only (their passwords/cookies/
+    /// cards are NSS/Keychain-encrypted and not importable).
+    var supportedTypes: [ImportDataType] {
+        (id == "firefox" || id == "safari")
+            ? [.bookmarks, .history] : ImportDataType.allCases
+    }
 
     struct Profile: Identifiable {
         let dir: String
@@ -100,7 +110,8 @@ final class BrowserImporter: ObservableObject {
             }
             guard !profiles.isEmpty else { return nil }
             return DetectedBrowser(id: id, name: name, dataDir: dataDir,
-                                   profiles: profiles)
+                                   profiles: profiles,
+                                   note: dict["note"] as? String)
         }
         result = nil
         if selectedBrowser == nil { selectedBrowserID = browsers.first?.id }
@@ -121,7 +132,13 @@ final class BrowserImporter: ObservableObject {
 
     var canImport: Bool {
         !running && selectedBrowser != nil && selectedProfileDir != nil
-            && !selectedTypes.isEmpty
+            && !effectiveTypes.isEmpty
+    }
+
+    /// Selected types the current source can actually provide.
+    var effectiveTypes: Set<ImportDataType> {
+        guard let browser = selectedBrowser else { return selectedTypes }
+        return selectedTypes.intersection(browser.supportedTypes)
     }
 
     /// Run the import for the current selection against the given target Millie
@@ -132,8 +149,9 @@ final class BrowserImporter: ObservableObject {
               let profileDir = selectedProfileDir, !running else { return }
         running = true
         var res = ImportResult()
+        let types = effectiveTypes
 
-        if selectedTypes.contains(.bookmarks) {
+        if types.contains(.bookmarks) {
             let items = MoriImport.readBookmarks(dataDir: browser.dataDir,
                                                  profileDir: profileDir)
             for item in items {
@@ -146,7 +164,7 @@ final class BrowserImporter: ObservableObject {
             }
         }
 
-        if selectedTypes.contains(.history) {
+        if types.contains(.history) {
             let rows = MoriImport.readHistory(dataDir: browser.dataDir,
                                               profileDir: profileDir, limit: 5000)
             for row in rows {
@@ -157,7 +175,7 @@ final class BrowserImporter: ObservableObject {
             }
         }
 
-        let encrypted = selectedTypes.filter { $0.isEncrypted }
+        let encrypted = types.filter { $0.isEncrypted }
         if !encrypted.isEmpty {
             let typeKeys = encrypted.map { $0.rawValue }
             let out = MoriImport.importEncrypted(
@@ -168,6 +186,11 @@ final class BrowserImporter: ObservableObject {
             res.cookies = out["cookies"] as? Int ?? 0
             res.cards = out["cards"] as? Int ?? 0
             res.errors = out["errors"] as? [String] ?? []
+        }
+
+        if browser.id == "safari", res.bookmarks + res.history == 0,
+           let note = browser.note {
+            res.errors.append(note)
         }
 
         result = res
