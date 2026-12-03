@@ -36,6 +36,15 @@ struct EaselCanvas: View {
                 .opacity(0)
                 .allowsHitTesting(false)
         )
+        // ⌘V → paste an image from the clipboard (e.g. a screenshot) onto the
+        // canvas. If the clipboard has no image, forward the paste so text
+        // still pastes into a focused note.
+        .background(
+            Button("Paste") { pasteFromKeyboard() }
+                .keyboardShortcut("v", modifiers: .command)
+                .opacity(0)
+                .allowsHitTesting(false)
+        )
     }
 
     // MARK: Header
@@ -231,6 +240,17 @@ struct EaselCanvas: View {
             return
         }
         addImage(image)
+    }
+
+    /// ⌘V handler. An image on the clipboard lands on the canvas; otherwise the
+    /// paste is forwarded to the responder chain so text pastes into a focused
+    /// note instead of being swallowed by this shortcut.
+    private func pasteFromKeyboard() {
+        if NSImage(pasteboard: NSPasteboard.general) != nil {
+            pasteImage()
+        } else {
+            NSApp.sendAction(Selector(("paste:")), to: nil, from: nil)
+        }
     }
 
     private func chooseImage() {
