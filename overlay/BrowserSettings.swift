@@ -94,6 +94,21 @@ final class BrowserSettings: ObservableObject {
         didSet { defaults.set(superCopyStripsTracking, forKey: Key.superCopyStripsTracking) }
     }
 
+    /// Fingerprinting noise ("fingerprint shield"): lightly randomize canvas,
+    /// WebGL and audio read-back so cross-site fingerprinting is degraded.
+    /// OFF by default — it can break pixel-exact / WebGL / audio apps, so the
+    /// per-site allowlist (`FingerprintNoiseStore.allowedHosts`) exempts sites.
+    /// Delivered as a document-start MAIN-world content script (see
+    /// `FingerprintNoiseStore`); the enable flag lives here so it persists and
+    /// follows the cross-Mac sync like the other privacy toggles.
+    @Published var fingerprintNoise: Bool {
+        didSet {
+            defaults.set(fingerprintNoise, forKey: Key.fingerprintNoise)
+            let on = fingerprintNoise
+            Task { @MainActor in FingerprintNoiseStore.shared.setEnabled(on) }
+        }
+    }
+
     /// Developer convenience (Arc parity): auto-open DevTools when a tab lands on
     /// a local development server (localhost / 127.0.0.1 / .localhost / .test).
     @Published var autoDevToolsOnLocalhost: Bool {
@@ -341,6 +356,7 @@ final class BrowserSettings: ObservableObject {
         static let safeBrowsing = "mori.safeBrowsing"
         static let httpsOnly = "mori.httpsOnly"
         static let superCopyStripsTracking = "mori.superCopyStripsTracking"
+        static let fingerprintNoise = "mori.fingerprintNoise"
         static let autoDevToolsOnLocalhost = "mori.autoDevToolsOnLocalhost"
         static let previewOnHover = "mori.previewOnHover"
         static let welcomeSeen = "mori.welcomeSeen"
@@ -393,6 +409,7 @@ final class BrowserSettings: ObservableObject {
         safeBrowsingEnabled = defaults.object(forKey: Key.safeBrowsing) as? Bool ?? true
         httpsOnly = defaults.object(forKey: Key.httpsOnly) as? Bool ?? false
         superCopyStripsTracking = defaults.object(forKey: Key.superCopyStripsTracking) as? Bool ?? true
+        fingerprintNoise = defaults.object(forKey: Key.fingerprintNoise) as? Bool ?? false
         autoDevToolsOnLocalhost = defaults.object(forKey: Key.autoDevToolsOnLocalhost) as? Bool ?? false
         previewOnHover = defaults.object(forKey: Key.previewOnHover) as? Bool ?? true
         welcomeSeen = defaults.object(forKey: Key.welcomeSeen) as? Bool ?? false
@@ -435,6 +452,11 @@ final class BrowserSettings: ObservableObject {
         // Apply the persisted auto-PiP default to the engine on startup.
         MoriBrowserView.setAutoPiPEnabled(autoPiP)
         MoriBrowserView.setAdBlockerEnabled(blockAds)
+        // Apply the persisted fingerprint-shield state once the browser is up.
+        // (didSet does not fire for the in-init assignment above, so apply here.
+        //  The store self-retries until the extension system is ready.)
+        let fpOn = fingerprintNoise
+        Task { @MainActor in FingerprintNoiseStore.shared.setEnabled(fpOn) }
     }
 
     // MARK: Cross-Mac sync
@@ -445,7 +467,8 @@ final class BrowserSettings: ObservableObject {
     /// and are never synced).
     static var syncedDefaultsKeys: [String] {
         [Key.homepage, Key.newTab, Key.engine, Key.customEngine, Key.blockAds,
-         Key.safeBrowsing, Key.httpsOnly, Key.superCopyStripsTracking, Key.autoDevToolsOnLocalhost,
+         Key.safeBrowsing, Key.httpsOnly, Key.superCopyStripsTracking, Key.fingerprintNoise,
+         Key.autoDevToolsOnLocalhost,
          Key.previewOnHover, Key.aiIntegrationEnabled, Key.sharesPageWithAI,
          Key.theme, Key.sidebarOnLaunch, Key.sidebarPosition, Key.sidebarWidth,
          Key.gradientTheme, Key.autoPiP, Key.autoSleepMinutes, Key.splitRatio,
@@ -467,6 +490,7 @@ final class BrowserSettings: ObservableObject {
         if let v = d.object(forKey: Key.blockAds) as? Bool { set(\.blockAds, v) }
         if let v = d.object(forKey: Key.safeBrowsing) as? Bool { set(\.safeBrowsingEnabled, v) }
         if let v = d.object(forKey: Key.httpsOnly) as? Bool { set(\.httpsOnly, v) }
+        if let v = d.object(forKey: Key.fingerprintNoise) as? Bool { set(\.fingerprintNoise, v) }
         if let v = d.object(forKey: Key.aiIntegrationEnabled) as? Bool { set(\.aiIntegrationEnabled, v) }
         if let v = d.object(forKey: Key.sharesPageWithAI) as? Bool { set(\.sharesPageWithAI, v) }
         set(\.theme, ThemePreference(rawValue: d.string(forKey: Key.theme) ?? "") ?? .system)

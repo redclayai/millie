@@ -10,6 +10,7 @@ struct SettingsView: View {
     @ObservedObject private var extensions = ExtensionStore.shared
     @ObservedObject private var sync = MillieSync.shared
     @ObservedObject private var adBlock = AdBlockStore.shared
+    @ObservedObject private var fpNoise = FingerprintNoiseStore.shared
     @ObservedObject private var agent = MillieAgentServer.shared
     @Environment(\.palette) private var p
 
@@ -407,6 +408,25 @@ struct SettingsView: View {
                         .foregroundStyle(p.mutedForeground.color)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+            }
+
+            Hairline().opacity(0.5)
+
+            ToggleRow(isOn: $settings.fingerprintNoise) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Resist fingerprinting")
+                        .font(Typography.ui(Typography.base))
+                        .foregroundStyle(p.foreground.color)
+                    Text("Add mild, per-session noise to canvas, WebGL and audio readback so sites can't fingerprint you across the web. Each site sees a stable but unique result. Off by default: it can break pixel-exact tools, WebGL apps and some anti-fraud checks — allowlist those sites below.")
+                        .font(Typography.ui(Typography.label))
+                        .foregroundStyle(p.mutedForeground.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if settings.fingerprintNoise {
+                FingerprintAllowlistEditor(fpNoise: fpNoise)
+                    .padding(.leading, 2)
             }
         }
     }
@@ -1175,6 +1195,77 @@ private struct AdFilterListsEditor: View {
                 .foregroundStyle(p.mutedForeground.color)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// Manage the per-site allowlist for the fingerprint shield: sites listed here
+/// get NO noise. Mirrors `AdFilterListsEditor`'s add/remove row pattern.
+private struct FingerprintAllowlistEditor: View {
+    @ObservedObject var fpNoise: FingerprintNoiseStore
+    @Environment(\.palette) private var p
+    @State private var newHost = ""
+
+    private var hosts: [String] { fpNoise.allowedHosts.sorted() }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !hosts.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(hosts, id: \.self) { host in
+                        HStack(spacing: 8) {
+                            Icon(name: "hand.raised", size: 12)
+                                .foregroundStyle(p.mutedForeground.color)
+                            Text(host)
+                                .font(Typography.ui(Typography.label))
+                                .foregroundStyle(p.foreground.color)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 8)
+                            Button {
+                                fpNoise.setAllowed(false, host: host)
+                            } label: {
+                                Icon(name: "xmark", size: 10)
+                                    .foregroundStyle(p.mutedForeground.color)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove from allowlist (noise returns on this site)")
+                        }
+                        .padding(.vertical, 6)
+                        if host != hosts.last {
+                            Hairline().opacity(0.5)
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                SettingTextField(text: $newHost, placeholder: "example.com")
+                Button("Allow") {
+                    addHost()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(newHost.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            Text("Allowlisted sites get no fingerprint noise. Add any site the shield breaks (image/photo editors, WebGL games, maps, logins that fail an anti-fraud check).")
+                .font(Typography.ui(Typography.label))
+                .foregroundStyle(p.mutedForeground.color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func addHost() {
+        let raw = newHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Accept a bare host or a full URL; reduce either to the host.
+        var host = raw
+        if raw.contains("://"), let h = URL(string: raw)?.host {
+            host = h
+        } else if let slash = raw.firstIndex(of: "/") {
+            host = String(raw[raw.startIndex..<slash])
+        }
+        if !host.isEmpty {
+            fpNoise.setAllowed(true, host: host)
+        }
+        newHost = ""
     }
 }
 
