@@ -131,6 +131,8 @@ struct Omnibox: View {
             Spacer(minLength: 0)
             ExtensionToolbarItems(store: store)
 
+            LibraryButton(store: store)
+
             ReaderButton(store: store, tab: tab)
 
             SiteNoteButton(tab: tab)
