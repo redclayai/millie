@@ -409,7 +409,7 @@
  import("//build/config/buildflags_paint_preview.gni")
  import("//build/config/chrome_build.gni")
  import("//build/config/compiler/compiler.gni")
-@@ -2538,3 +2539,112 @@
+@@ -2538,3 +2539,114 @@
      ]
    }
  }
@@ -445,6 +445,8 @@
 +      "mori/Contexts.swift",
 +      "mori/DownloadStore.swift",
 +      "mori/DownloadsPanel.swift",
++      "mori/EaselCanvas.swift",
++      "mori/EaselStore.swift",
 +      "mori/ExtensionStore.swift",
 +      "mori/ExtensionsMenu.swift",
 +      "mori/FaviconKit.swift",
