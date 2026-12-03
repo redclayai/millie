@@ -16,6 +16,7 @@ struct EaselCanvas: View {
     @State private var scale: CGFloat = 1
     @State private var zoomStart: CGFloat?
     @State private var viewSize: CGSize = CGSize(width: 800, height: 600)
+    @State private var isDropTarget = false
 
     private static let spaceName = "easelCanvas"
 
@@ -109,6 +110,17 @@ struct EaselCanvas: View {
             }
             .coordinateSpace(name: Self.spaceName)
             .clipped()
+            .overlay {
+                if isDropTarget {
+                    RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                        .strokeBorder(p.accent.color, lineWidth: 2)
+                        .padding(2)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onDrop(of: [.image, .fileURL, .url], isTargeted: $isDropTarget) { providers, location in
+                handleDrop(providers, at: location)
+            }
             .simultaneousGesture(zoomGesture)
             .onAppear { viewSize = geo.size }
             .onChange(of: geo.size) { _, new in viewSize = new }
@@ -154,7 +166,8 @@ struct EaselCanvas: View {
                        size: CGSize(width: 220, height: 120))
     }
 
-    private func addImage(_ image: NSImage, kind: EaselItem.Kind = .image) {
+    private func addImage(_ image: NSImage, at screen: CGPoint? = nil,
+                          kind: EaselItem.Kind = .image) {
         guard let tiff = image.tiffRepresentation,
               let rep = NSBitmapImageRep(data: tiff),
               let png = rep.representation(using: .png, properties: [:])
@@ -163,9 +176,53 @@ struct EaselCanvas: View {
         guard natural.width > 0, natural.height > 0 else { return }
         let width = min(natural.width, 320)
         let height = width * natural.height / natural.width
+        // Drop/paste point is the card's top-left; nudge so the image lands
+        // roughly centered under the cursor.
+        let anchor = screen.map { CGPoint(x: $0.x - width / 2, y: $0.y - height / 2) }
         easels.addItem(easelID, kind: kind, imageData: png,
-                       position: canvasPoint(viewCenter),
+                       position: canvasPoint(anchor ?? viewCenter),
                        size: CGSize(width: width, height: height + EaselItemView.headerHeight))
+    }
+
+    /// Accept images dropped from Finder (file URL), from a web page (image
+    /// data), or an http(s) image URL (downloaded). Drops land at the cursor.
+    private func handleDrop(_ providers: [NSItemProvider], at screen: CGPoint) -> Bool {
+        // 1) A file on disk (Finder / desktop).
+        for provider in providers
+        where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier) { item, _ in
+                guard let data = item as? Data,
+                      let url = URL(dataRepresentation: data, relativeTo: nil),
+                      let image = NSImage(contentsOf: url) else { return }
+                DispatchQueue.main.async { addImage(image, at: screen) }
+            }
+            return true
+        }
+        // 2) Raw image data dragged out of a web page or another app.
+        for provider in providers where provider.canLoadObject(ofClass: NSImage.self) {
+            _ = provider.loadObject(ofClass: NSImage.self) { object, _ in
+                guard let image = object as? NSImage, image.isValid else { return }
+                DispatchQueue.main.async { addImage(image, at: screen) }
+            }
+            return true
+        }
+        // 3) A bare http(s) image URL — fetch it (anonymous, UA "Millie").
+        for provider in providers
+        where provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url, let scheme = url.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https" else { return }
+                var request = URLRequest(url: url)
+                request.setValue("Millie", forHTTPHeaderField: "User-Agent")
+                URLSession.shared.dataTask(with: request) { data, _, _ in
+                    guard let data, let image = NSImage(data: data), image.isValid
+                    else { return }
+                    DispatchQueue.main.async { addImage(image, at: screen) }
+                }.resume()
+            }
+            return true
+        }
+        return false
     }
 
     private func pasteImage() {
