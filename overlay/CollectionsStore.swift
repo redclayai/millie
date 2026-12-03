@@ -27,10 +27,11 @@ final class CollectionsStore: ObservableObject {
     @Published private(set) var isLoading = false
     @Published var statusMessage: String?
 
-    /// Canonical public share base — the Cueo web surface renders a share link's
-    /// read-only page for non-Millie recipients. In Millie, the link is
-    /// intercepted and opened natively (see `SharedCollectionLink`).
-    static let shareBase = "https://cueo.redclayai.com/c/"
+    /// Canonical public share base on Millie's own domain. Recipient viewing is
+    /// Millie-only for v1: in Millie the link is intercepted and opened natively
+    /// (see `SharedCollectionLink`); a web viewer at this host can be added later
+    /// with no schema change.
+    static let shareBase = "https://millie.redclayai.com/c/"
 
     private var sync: MillieSync { MillieSync.shared }
 
@@ -342,7 +343,7 @@ struct SharedCollectionPreview: Equatable {
 
 /// Recognizes a Shared Collection capability link in text the user pastes into
 /// the omnibox, and extracts its token. Both the canonical web URL
-/// (`https://cueo.redclayai.com/c/<token>`) and the in-app form
+/// (`https://millie.redclayai.com/c/<token>`) and the in-app form
 /// (`millie://collection?token=<token>`) are accepted so a recipient can open a
 /// share link natively in Millie.
 enum SharedCollectionLink {
@@ -359,9 +360,9 @@ enum SharedCollectionLink {
             }
         }
 
-        // https://cueo.redclayai.com/c/<token>
+        // https://millie.redclayai.com/c/<token>
         if (scheme == "https" || scheme == "http"),
-           (comps.host == "cueo.redclayai.com" || comps.host == "www.cueo.redclayai.com") {
+           (comps.host == "millie.redclayai.com" || comps.host == "www.millie.redclayai.com") {
             let parts = comps.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
             if parts.count == 2, parts[0] == "c" { return sanitize(parts[1]) }
         }
