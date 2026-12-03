@@ -460,6 +460,31 @@ final class MillieSync: ObservableObject {
     }
 }
 
+// MARK: - Shared authenticated REST access (reused by CollectionsStore)
+
+extension MillieSync {
+    /// True when a usable signed-in session exists. Sibling stores gate their
+    /// write UI on this — RLS rejects writes that carry no authenticated user.
+    var hasActiveSession: Bool { isSignedIn && accessToken != nil }
+
+    /// Perform a PostgREST / RPC request against the SAME Supabase project and
+    /// session the sync layer uses, reusing `request()`'s auth headers and
+    /// `send()`'s 401→refresh retry. `path` begins with "/rest/v1/…".
+    ///
+    /// Pass `authed: false` for an anonymous call (recipient viewing via the
+    /// public `get_shared_collection` RPC, which is granted to `anon`). A generic
+    /// `User-Agent: Millie` is sent so an anonymous read carries no identifying
+    /// UA, and the user's refresh token never leaves the Keychain path above.
+    func supabaseRequest(path: String, method: String, body: Data? = nil,
+                         prefer: String? = nil, authed: Bool = true) async throws -> Data {
+        var req = request(path, method: method, authed: authed)
+        req.setValue("Millie", forHTTPHeaderField: "User-Agent")
+        if let prefer { req.setValue(prefer, forHTTPHeaderField: "Prefer") }
+        if let body { req.httpBody = body }
+        return try await send(req)
+    }
+}
+
 // MARK: - Auth response
 
 private struct AuthSession: Decodable {

@@ -69,6 +69,10 @@ final class BrowserStore: ObservableObject {
     @Published var settingsVisible: Bool = false
     /// The Easel shown full-page over the web card, if any.
     @Published var activeEaselID: UUID? = nil
+    /// The Shared Collections surface shown full-page over the web card, if any:
+    /// either one of the user's own collections (editor) or a read-only preview of
+    /// a collection opened from a share link (recipient viewing).
+    @Published var collectionsOverlay: CollectionsOverlay? = nil
     /// True while a page's <video> is in exclusive-access (element) fullscreen.
     /// The web card drops its rounded-corner mask + border when set so macOS can
     /// promote the video to a hardware overlay plane (smooth 4K fullscreen).
@@ -429,7 +433,8 @@ final class BrowserStore: ObservableObject {
     /// True while a full-window overlay is up that the floating web-panel child
     /// window would otherwise cover — the child window hides itself then.
     var panelOverlayObscured: Bool {
-        launcherVisible || settingsVisible || activeEaselID != nil || shortcutsHelpVisible ||
+        launcherVisible || settingsVisible || activeEaselID != nil || collectionsOverlay != nil ||
+            shortcutsHelpVisible ||
             contextCreationVisible || aiPanelVisible || peekTab != nil ||
             captureMode || zapModeActive || welcomeVisible
     }
@@ -443,6 +448,7 @@ final class BrowserStore: ObservableObject {
         !launcherVisible &&
             !settingsVisible &&
             activeEaselID == nil &&
+            collectionsOverlay == nil &&
             !findBarVisible &&
             !contextCreationVisible &&
             folderIDPendingRename == nil
@@ -1648,10 +1654,18 @@ final class BrowserStore: ObservableObject {
 
     /// Interpret omnibox text as either a URL or a search query.
     func navigate(_ input: String) {
+        // A Shared Collection capability link (web or in-app) opens the native
+        // read-only viewer instead of loading a web page — recipient viewing is
+        // Millie-only for v1.
+        if let token = SharedCollectionLink.token(from: input) {
+            openSharedCollection(token: token)
+            return
+        }
         // Loading a URL into the current tab means the user wants the page, not
         // the settings page that's covering it.
         if settingsVisible { settingsVisible = false }
         if activeEaselID != nil { activeEaselID = nil }
+        if collectionsOverlay != nil { collectionsOverlay = nil }
         let resolved = MoriURLRewriter.rewrite(
             URLInterpreter.resolve(input, settings: settings))
         selectedTab?.load(resolved)
@@ -1660,6 +1674,25 @@ final class BrowserStore: ObservableObject {
     /// Send the active tab to the configured homepage.
     func goHome() {
         selectedTab?.load(settings.homepageURL)
+    }
+
+    /// Open one of the user's own collections full-page over the web card.
+    func openCollectionEditor(_ id: UUID) {
+        settingsVisible = false
+        activeEaselID = nil
+        collectionsOverlay = .editor(id)
+    }
+
+    /// Open a read-only preview of a shared collection from its token (recipient
+    /// viewing). The RPC fetch happens inside the viewer; here we just present it.
+    func openSharedCollection(token: String) {
+        settingsVisible = false
+        activeEaselID = nil
+        collectionsOverlay = .sharedPreview(token: token)
+    }
+
+    func closeCollectionsOverlay() {
+        collectionsOverlay = nil
     }
 
     func toggleSidebar() {
