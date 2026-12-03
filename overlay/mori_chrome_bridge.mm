@@ -91,6 +91,9 @@
 #include "base/task/thread_pool.h"
 #include "services/network/public/mojom/clear_data_filter.mojom.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
+#include "net/cookies/canonical_cookie.h"
+#include "net/cookies/cookie_options.h"
+#include "net/cookies/cookie_partition_key_collection.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/gfx/image/image.h"
@@ -805,6 +808,11 @@ static NSMutableArray<MoriMenuEnabler*>* MoriMenuEnablers() {
 
 // Engine-facing surface of MoriBrowserView (called from the C++ observers).
 @interface MoriBrowserView ()
+// Export this tab's cookies for `host` as NSHTTPCookies (HttpOnly included), for
+// the one-time handoff into the WebKit/FairPlay engine on a protected-media
+// reopen. Called dynamically by Swift's CookieHandoff via -responds(to:).
+- (void)exportCookiesForHost:(NSString*)host
+                  completion:(void (^)(NSArray<NSHTTPCookie*>*))completion;
 - (void)engineAttachWebContents:(content::WebContents*)webContents;
 - (void)engineReplaceWebContents:(content::WebContents*)webContents;
 - (void)engineWebContentsGone;
@@ -2204,6 +2212,67 @@ Browser* ActiveBrowser() {
 
 - (BOOL)isAudioMuted {
   return _webContents ? _webContents->IsAudioMuted() : NO;
+}
+
+- (void)exportCookiesForHost:(NSString*)host
+                  completion:(void (^)(NSArray<NSHTTPCookie*>*))completion {
+  void (^block)(NSArray<NSHTTPCookie*>*) = [completion copy];
+  if (!_webContents || host.length == 0) {
+    if (block) {
+      block(@[]);
+    }
+    return;
+  }
+  content::StoragePartition* partition =
+      _webContents->GetBrowserContext()->GetDefaultStoragePartition();
+  if (!partition) {
+    if (block) {
+      block(@[]);
+    }
+    return;
+  }
+  GURL url(base::SysNSStringToUTF8(
+      [NSString stringWithFormat:@"https://%@/", host]));
+  net::CookieOptions options = net::CookieOptions::MakeAllInclusive();
+  partition->GetCookieManagerForBrowserProcess()->GetCookieList(
+      url, options, net::CookiePartitionKeyCollection::ContainsAll(),
+      base::BindOnce(
+          [](void (^blk)(NSArray<NSHTTPCookie*>*),
+             const std::vector<net::CookieWithAccessResult>& included,
+             const std::vector<net::CookieWithAccessResult>& excluded) {
+            NSMutableArray<NSHTTPCookie*>* out = [NSMutableArray array];
+            for (const auto& entry : included) {
+              const net::CanonicalCookie& c = entry.cookie;
+              NSMutableDictionary* props = [NSMutableDictionary dictionary];
+              props[NSHTTPCookieName] = base::SysUTF8ToNSString(c.Name());
+              props[NSHTTPCookieValue] = base::SysUTF8ToNSString(c.Value());
+              props[NSHTTPCookieDomain] = base::SysUTF8ToNSString(c.Domain());
+              const std::string& path = c.Path();
+              props[NSHTTPCookiePath] =
+                  base::SysUTF8ToNSString(path.empty() ? std::string("/") : path);
+              if (c.SecureAttribute()) {
+                props[NSHTTPCookieSecure] = @"TRUE";
+              }
+              if (c.IsHttpOnly()) {
+                // NSHTTPCookie honors this (non-constant) key on creation so the
+                // HttpOnly flag survives into the WebKit cookie store.
+                props[@"HttpOnly"] = @"YES";
+              }
+              if (c.IsPersistent()) {
+                props[NSHTTPCookieExpires] = [NSDate
+                    dateWithTimeIntervalSince1970:c.ExpiryDate()
+                                                      .InSecondsFSinceUnixEpoch()];
+              }
+              if (NSHTTPCookie* cookie =
+                      [NSHTTPCookie cookieWithProperties:props]) {
+                [out addObject:cookie];
+              }
+            }
+            if (blk) {
+              blk(out);
+            }
+          },
+          block));
 }
 
 // MARK: commands
