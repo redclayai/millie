@@ -409,7 +409,7 @@
  import("//build/config/buildflags_paint_preview.gni")
  import("//build/config/chrome_build.gni")
  import("//build/config/compiler/compiler.gni")
-@@ -2538,3 +2539,114 @@
+@@ -2538,3 +2539,117 @@
      ]
    }
  }
@@ -440,6 +440,8 @@
 +      "mori/BrowserStore.swift",
 +      "mori/BrowserTab.swift",
 +      "mori/CodexAppServerClient.swift",
++      "mori/CollectionsCanvas.swift",
++      "mori/CollectionsStore.swift",
 +      "mori/Components.swift",
 +      "mori/ContextMenu.swift",
 +      "mori/Contexts.swift",
@@ -451,6 +453,7 @@
 +      "mori/ExtensionsMenu.swift",
 +      "mori/FaviconKit.swift",
 +      "mori/FindBar.swift",
++      "mori/FingerprintNoiseStore.swift",
 +      "mori/FontRegistry.swift",
 +      "mori/Glass.swift",
 +      "mori/GradientEngine.swift",
