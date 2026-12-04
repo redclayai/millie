@@ -657,27 +657,35 @@ private struct FavoriteInfoHeader: View {
 
     private var host: FavoriteInfo.Host? { FavoriteInfo.host(of: tab.urlString) }
 
-    var body: some View {
-        Group {
-            if let info {
-                HStack(alignment: .top, spacing: 10) {
-                    Icon(name: info.icon, size: 16)
-                        .foregroundStyle(p.accent.color)
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(info.lines.enumerated()), id: \.offset) { _, line in
-                            Text(line)
-                                .font(Typography.ui(Typography.label, weight: .medium))
-                                .foregroundStyle(p.foreground.color)
-                                .lineLimit(1)
-                        }
+    @ViewBuilder private var headerContent: some View {
+        if let info {
+            HStack(alignment: .top, spacing: 10) {
+                Icon(name: info.icon, size: 16)
+                    .foregroundStyle(p.accent.color)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(info.lines.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(Typography.ui(Typography.label, weight: .medium))
+                            .foregroundStyle(p.foreground.color)
+                            .lineLimit(1)
                     }
-                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(width: 420, alignment: .leading)
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(width: 420, alignment: .leading)
+        } else {
+            // Zero-height anchor so the view is always materialized and the
+            // scrape `.task` below actually fires. A Group whose only content
+            // is `if let info` renders nothing while info is nil, and SwiftUI
+            // prunes the attached `.task` — so it would never run to set info.
+            Color.clear.frame(width: 420, height: 0)
         }
+    }
+
+    var body: some View {
+        headerContent
         // Poll a few times as the page populates. Keyed on the URL only — NOT on
         // isLoading: Gmail/Calendar are SPAs whose isLoading flag keeps toggling
         // (long-poll/live connections), which would otherwise restart and cancel
