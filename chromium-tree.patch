@@ -140,7 +140,7 @@
      if (!is_component_build) {
 --- a/chrome/app/chrome_main_delegate.cc
 +++ b/chrome/app/chrome_main_delegate.cc
-@@ -1194,6 +1194,39 @@
+@@ -1194,6 +1194,48 @@
  std::optional<int> ChromeMainDelegate::BasicStartupComplete() {
    crash_reporter::InitializeCrashKeys();
  
@@ -161,19 +161,28 @@
 +              ? "PlatformHEVCDecoderSupport"
 +              : mori_features + ",PlatformHEVCDecoderSupport");
 +    }
-+    // Millie: FedCM's account picker is a Views dialog that anchors to a Views
-+    // browser window via Widget::GetNativeView(). Millie's chrome is SwiftUI
-+    // (non-Views MoriBrowserWindow), so that anchor is null and FedCM sign-in
-+    // (e.g. Google Sign-In) segfaults in CreateDialogWidget(). Disable FedCM so
-+    // sites fall back to the classic popup/redirect OAuth flow, which works.
++    // Millie: these Chrome dialogs anchor to a Views browser window via
++    // Widget::GetNativeView() / TabDialogManager::GetHostWidget(). Millie's
++    // chrome is SwiftUI (non-Views MoriBrowserWindow), so that host is null and
++    // each one CHECK-crashes inside CreateDialogWidget() /
++    // CreateTabScopedDialog(). Disable the features so they fall back to a path
++    // that works without a Views host:
++    //  - FedCm: the account picker is a Views dialog; sites fall back to the
++    //    classic popup/redirect OAuth flow (e.g. Google Sign-In).
++    //  - HttpsFirstDialogUi: HTTPS-Only mode's HTTP-fallback prompt is a
++    //    tab-modal dialog (TabDialogManager::CreateTabScopedDialog); disabling
++    //    it reverts to the classic full-page interstitial committed into the
++    //    web contents, the same mechanism the Safe Browsing block uses.
 +    {
 +      std::string mori_disabled =
 +          mori_cmd->GetSwitchValueASCII("disable-features");
-+      if (mori_disabled.find("FedCm") == std::string::npos) {
-+        mori_cmd->AppendSwitchASCII(
-+            "disable-features",
-+            mori_disabled.empty() ? "FedCm" : mori_disabled + ",FedCm");
++      for (const char* feature : {"FedCm", "HttpsFirstDialogUi"}) {
++        if (mori_disabled.find(feature) == std::string::npos) {
++          mori_disabled =
++              mori_disabled.empty() ? feature : mori_disabled + "," + feature;
++        }
 +      }
++      mori_cmd->AppendSwitchASCII("disable-features", mori_disabled);
 +    }
 +  }
 +
