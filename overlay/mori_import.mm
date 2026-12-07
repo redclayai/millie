@@ -399,6 +399,69 @@ void FlattenBookmarkNode(const base::DictValue& node, NSMutableArray* out) {
   }
 }
 
+// Arc: pinned tabs/favorites (Arc's equivalent of bookmarks) live in a bespoke
+// StorableSidebar.json at the Arc app-support root — Arc never writes the
+// Chromium Bookmarks file, so the generic reader above finds nothing. The
+// sidebar's `items` is a FLAT list that alternates id strings with item
+// objects; a bookmarkable item has data.tab.savedURL. The item's own `title`
+// is the user's rename (preferred); fall back to the tab's savedTitle, then the
+// URL. The sidebar spans all Spaces, so this imports every pinned tab at once.
+void ReadArcBookmarks(const base::FilePath& sidebar_json, NSMutableArray* out) {
+  std::string json;
+  if (!base::ReadFileToString(sidebar_json, &json)) {
+    return;
+  }
+  std::optional<base::DictValue> parsed =
+      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  if (!parsed) {
+    return;
+  }
+  const base::DictValue* sidebar = parsed->FindDict("sidebar");
+  if (!sidebar) {
+    return;
+  }
+  const base::ListValue* containers = sidebar->FindList("containers");
+  if (!containers) {
+    return;
+  }
+  for (const base::Value& container : *containers) {
+    if (!container.is_dict()) {
+      continue;
+    }
+    const base::ListValue* items = container.GetDict().FindList("items");
+    if (!items) {
+      continue;
+    }
+    for (const base::Value& item : *items) {
+      if (!item.is_dict()) {
+        continue;  // skip the interleaved id strings
+      }
+      const base::DictValue& it = item.GetDict();
+      const base::DictValue* data = it.FindDict("data");
+      if (!data) {
+        continue;
+      }
+      const base::DictValue* tab = data->FindDict("tab");
+      if (!tab) {
+        continue;  // folders, lists, welcomeToArc — not bookmarks
+      }
+      const std::string* url = tab->FindString("savedURL");
+      if (!url || url->empty()) {
+        continue;
+      }
+      const std::string* item_title = it.FindString("title");
+      const std::string* saved_title = tab->FindString("savedTitle");
+      std::string title = (item_title && !item_title->empty()) ? *item_title
+                          : saved_title                        ? *saved_title
+                                                               : *url;
+      [out addObject:@{
+        @"url" : base::SysUTF8ToNSString(*url),
+        @"title" : base::SysUTF8ToNSString(title),
+      }];
+    }
+  }
+}
+
 // ---- Firefox / Safari (bookmarks + history only) ---------------------------
 
 // Firefox stores PRTime: microseconds since the Unix epoch.
@@ -723,6 +786,17 @@ void ReadSafariHistory(const base::FilePath& safari_dir,
       FlattenSafariBookmarkNode(plist_root, sf);
     }
     return sf;
+  }
+  // Arc: bookmarks live in StorableSidebar.json at the Arc app root. dataDir is
+  // ".../Arc/User Data", so the sidebar sits one level up from it. No other
+  // Chromium browser has this file, so its presence is a safe Arc signal.
+  base::FilePath arc_sidebar = base::FilePath(base::SysNSStringToUTF8(dataDir))
+                                   .DirName()
+                                   .Append("StorableSidebar.json");
+  if (base::PathExists(arc_sidebar)) {
+    NSMutableArray* arc = [NSMutableArray array];
+    ReadArcBookmarks(arc_sidebar, arc);
+    return arc;
   }
   std::string json;
   if (!base::ReadFileToString(dir.Append("Bookmarks"), &json)) {
