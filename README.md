@@ -27,11 +27,13 @@ https://github.com/user-attachments/assets/fe9b30d7-ef4f-4c04-aeca-f21b305cf4c6
 - **Tidy Tabs** — one click closes duplicates and groups the rest by site.
 - **Browse for Me** — type a question in the command bar and press Tab. Millie searches the web, reads the top results, and opens a chat-style page with a cited answer, its sources, and a follow-up box. Runs on Local Codex or your own API key; served from a loopback-only page server.
 - **Site notes** — jot a note on any site from the address bar. It's filed by site, so it follows you across every page on that domain — running notes on a docs site, context on a dashboard, reminders on a client's app.
+- **Easels** — a freeform canvas for pulling a project together: drop in images from Finder or the web, paste screenshots, and jot notes side by side.
+- **Collections** — gather sites into a named collection, then share it with a link. Whoever you send it to can view the whole set and save their own copy.
 
 ## Keep the tools you live in one click away
 
 - **Web Panels** — pin the apps you keep coming back to — chat, music, a calendar, your notes — into a slide-in side panel that lives beside whatever you're reading. Right-click any tab and choose **Add to Web Panels**.
-- **Previews** — hover a pinned site in the sidebar to glance at a live preview of the page — your calendar, inbox, or dashboard — without switching to it. It loads in your profile, so logged-in sites show real content.
+- **Previews** — hover a pinned site in the sidebar to glance at a live preview of the page — your calendar, inbox, or dashboard — without switching to it. It loads in your profile, so logged-in sites show real content. For sites like Gmail and Google Calendar, a compact card sums it up — unread count, next events — above the preview.
 
 ## Bring your own agent
 
@@ -50,16 +52,23 @@ https://github.com/user-attachments/assets/fe9b30d7-ef4f-4c04-aeca-f21b305cf4c6
 - **Developer mode** — opt in and DevTools opens itself the moment a tab lands on a local dev server (`localhost`, `127.0.0.1`, `.localhost`, `.test`).
 - Familiar Chrome keyboard shortcuts work out of the box — and a complete cheat sheet is one ⌘/ away.
 
+## Watch in full quality
+
+- **Streaming without the downgrade** — Netflix, Disney+, Max, Prime Video, and Peacock play through a native WebKit engine with Apple's FairPlay, so you get the full 1080p HD tier instead of the blurry fallback other Chromium browsers are stuck with. Your sign-in sticks per profile.
+
 ## Private by default
 
 - Built on Google Chromium.
-- Built-in ad and tracker blocking.
+- **Ad and tracker blocking** — Standard or Strict, with room for your own custom filter lists.
+- **Always use HTTPS** — Millie upgrades sites to a secure connection and warns you before loading anything over plain HTTP.
+- **Fingerprint resistance** — optional per-session noise makes you harder to track by canvas, WebGL, and audio fingerprinting. Off by default.
 - **Safe Browsing** — an offline blocklist warns you off known phishing and malware sites, with no telemetry.
 - Per-profile isolation keeps your worlds apart.
 
 ## Everything you expect
 
 - Chrome Web Store extensions (1Password, uBlock Origin, and more) — install them per profile or across all of them at once.
+- **Import from another browser** — bring your bookmarks and history over from Safari, Arc, Chrome, Brave, Edge, Vivaldi, or Firefox (and, from Chromium browsers, saved passwords, cookies, and autofill too). **Settings → General → Import**.
 - Reader view, per-site **Boosts** (custom CSS/JS), link **Peek**, and **View Page Source** on any page.
 - **Screenshots** — grab a region, or capture a whole scrolling page end to end — then **Share** straight to Mail, Messages, or AirDrop through the macOS share sheet.
 - Tidy Picture-in-Picture, and **Keep Awake** to stop a tab from sleeping mid-task.
