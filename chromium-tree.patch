@@ -140,7 +140,7 @@
      if (!is_component_build) {
 --- a/chrome/app/chrome_main_delegate.cc
 +++ b/chrome/app/chrome_main_delegate.cc
-@@ -1194,6 +1194,48 @@
+@@ -1194,6 +1194,64 @@
  std::optional<int> ChromeMainDelegate::BasicStartupComplete() {
    crash_reporter::InitializeCrashKeys();
  
@@ -173,10 +173,26 @@
 +    //    tab-modal dialog (TabDialogManager::CreateTabScopedDialog); disabling
 +    //    it reverts to the classic full-page interstitial committed into the
 +    //    web contents, the same mechanism the Safe Browsing block uses.
++    //
++    // The remaining three are a different crash class: each launches a utility
++    // process whose macOS sandbox profile (sandbox/policy/mac/*.sb) requires a
++    // component-path parameter that ChromeContentBrowserClient::
++    // SetupEmbedderSandboxParameters no longer supplies — the kScreenAI /
++    // kOnDeviceTranslation cases were dropped in the Chromium rebase, so
++    // content::SetupSandboxParameters CHECK-fails the moment the process
++    // launches (sandbox_parameters_mac.mm). They are Chromium's own documented
++    // kill switches, so disabling them stops the service from ever launching:
++    //  - ScreenAIMainContentExtractionEnabled / ScreenAIOCREnabled: the Screen
++    //    AI utility process, reached via accessibility / reading mode / PDF OCR.
++    //  - TranslationAPI: the on-device Translator web API utility process,
++    //    reachable by any website (stable on macOS).
 +    {
 +      std::string mori_disabled =
 +          mori_cmd->GetSwitchValueASCII("disable-features");
-+      for (const char* feature : {"FedCm", "HttpsFirstDialogUi"}) {
++      for (const char* feature :
++           {"FedCm", "HttpsFirstDialogUi",
++            "ScreenAIMainContentExtractionEnabled", "ScreenAIOCREnabled",
++            "TranslationAPI"}) {
 +        if (mori_disabled.find(feature) == std::string::npos) {
 +          mori_disabled =
 +              mori_disabled.empty() ? feature : mori_disabled + "," + feature;
