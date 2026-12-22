@@ -15,6 +15,7 @@
 
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/one_shot_event.h"
 #include "base/strings/sys_string_conversions.h"
@@ -1128,7 +1129,8 @@ NSString* InstallTypeString(const extensions::Extension& extension) {
   if (contents) {
     if (auto* granter =
             extensions::ActiveTabPermissionGranter::FromWebContents(contents)) {
-      granter->GrantIfRequested(extension);
+      // Chromium 159: GrantIfRequested takes a completion callback.
+      granter->GrantIfRequested(extension, base::DoNothing());
     }
   }
 

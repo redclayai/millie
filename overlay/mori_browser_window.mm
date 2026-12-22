@@ -107,6 +107,14 @@ gfx::Range MoriFindBar::GetSelectedRange() const {
   return {};
 }
 
+// Chromium 159: FindBar gained match-case accessors. Millie's find UI is
+// SwiftUI, so this is a no-op stub.
+bool MoriFindBar::IsMatchCase() const {
+  return false;
+}
+
+void MoriFindBar::SetMatchCase(bool match_case) {}
+
 void MoriFindBar::UpdateUIForFindResult( const find_in_page::FindNotificationDetails& result, const std::u16string& find_text) {}
 
 void MoriFindBar::AudibleAlert() {}
