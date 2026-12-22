@@ -16,7 +16,9 @@ if [ -z "$LATEST" ]; then
   exit 1
 fi
 
-if [ "$LATEST" == "$PINNED" ]; then
+# Upstream tags carry a packaging suffix ("159.0.8154.112-1.1"); Millie pins the
+# bare Chromium version (vanilla builds), so compare with the suffix stripped.
+if [ "${LATEST%%-*}" == "${PINNED%%-*}" ]; then
   echo "UP_TO_DATE $PINNED"
 else
   echo "NEW $LATEST (current: $PINNED)"
