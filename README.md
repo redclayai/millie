@@ -18,6 +18,10 @@ https://github.com/user-attachments/assets/fe9b30d7-ef4f-4c04-aeca-f21b305cf4c6
 
 ---
 
+## What's new in 2.98
+
+- **Chromium 159** — Millie now runs on Chromium 159.0.8154.112, with its latest security and stability fixes.
+
 ## Organize the way you think
 
 - **Spaces** — keep Work, Personal, and side projects in separate sidebars, each with its own tabs, theme, and identity. Swipe between them with two fingers, or jump straight to one with ⌃1–9.
